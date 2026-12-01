@@ -4,11 +4,11 @@ Este arquivo contém violações estruturais intencionais. Use-o para testar o l
 
 ## Itens de lista incompletos
 
-- Set the target and
-- Record the result or
+- Defina o alvo e
+- Registre o resultado ou
 
 ## Bloco de código cercado
 
 ~~~text
-- This line ends with and
+- Esta linha termina com e
 ~~~

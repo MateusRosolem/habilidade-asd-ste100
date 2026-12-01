@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Linter determinístico das regras estruturais do STE descritas em SKILL.md.
 
-Verifica apenas regras que podem ser checadas sem o dicionário da ASD. Propositalmente nunca
-sinaliza ressalvas ou modalidade (may/might/could): a skill trata o grau de certeza
+Analisa texto em português (pt-BR): as regras lexicais procuram padrões do português, como
+locuções com verbo-suporte, gerundismo e tempos compostos com o auxiliar "ter" ou "haver"
+flexionado. Verifica apenas regras que podem ser checadas sem o dicionário da ASD. Propositalmente
+nunca sinaliza ressalvas ou modalidade (pode, poderia, deve, talvez): a skill trata o grau de certeza
 como conteúdo, e um linter que pressionasse as ressalvas para fora reescreveria afirmações.
 
 Uso:
@@ -19,6 +21,7 @@ Sai com código 2 em caso de erro de uso (opção desconhecida, valor inválido,
 import argparse
 import bisect
 import contextlib
+import functools
 import html.entities
 import io
 import json
@@ -31,17 +34,25 @@ import unicodedata
 # ponytail: heurísticas com regex, não um parser. Sem regra de cluster de substantivos — exigiria POS
 # tagging para evitar falsos positivos constantes; adicione uma regra baseada em spaCy se um dia for preciso.
 # Sem regra de elipse, por escolha do dono: textos técnicos às vezes precisam dela.
-# Particípios irregulares usados pela heurística de present perfect.
-IRREGULAR_PARTICIPLES = "given|taken|made|done|found|seen|known|shown|written|built|sent|set|run|read|kept|held|left|put|cut|hit|let|shut|split|spread|begun|become|come|gone|got|gotten|lost|met|paid|said|sold|told|thought|brought|bought|caught|taught|won|worn|torn|born|drawn|grown|thrown|flown|driven|risen|chosen|broken|spoken|frozen|hidden|ridden|forgotten|fallen|eaten|beaten|understood|stood|struck|stuck|swung|hung|led|fed|bled|fled|sped|bound|wound|dug|spun|slid|bit|lit|quit"
-
-# Preserva a heurística original de voz passiva; os perfeitos também incluem verbos intransitivos.
-PASSIVE_PARTICIPLES = "given|taken|made|done|found|seen|known|shown|written|built|sent|set|run|read|kept|held|left|put"
-# Até duas palavras podem ficar entre o modal e "have": "may not",
-# "might already", "could not possibly", "may very well".
+# Particípios irregulares do tempo composto: sempre no masculino singular, a forma que o tempo
+# composto usa ("tem feito", "temos recebido").
+IRREGULAR_PARTICIPLES = "feito|dito|escrito|visto|posto|aberto|coberto|aceito|entregue|pago|gasto|ganho|salvo|sido"
+# Particípio regular: -ado/-ido, e os -ído com acento (construído, incluída). O radical não aceita
+# vogal acentuada, então adjetivos como "válido", "rápido", "sólido" e "tímido" ficam de fora.
+REGULAR_PARTICIPLE = r"(?:[a-zç]+(?:ad|id)|[a-zç]*[aeiou]íd)"
+# Particípios irregulares da voz passiva, com flexão de gênero e número.
+PASSIVE_PARTICIPLES = (r"(?:(?:feit|dit|escrit|vist|post|abert|cobert|descobert|aceit|eleit|impress"
+                       r"|suspens|extint|solt)[oa]s?|entregues?|pag[oa]s?|gast[oa]s?|ganh[oa]s?"
+                       r"|salv[oa]s?|pres[oa]s?)")
+# Verbos de apoio das locuções que o linter procura (dar início, fazer uso, levar a cabo).
+DAR = "dar|dá|dão|dou|damos|deu|deram|dava|davam|dando|dado|dê|deem|dará|darão"
+FAZER = "fazer|faz|fazem|faço|fazemos|fez|fizeram|fazia|faziam|fazendo|feito|faça|façam|fará|farão"
+LEVAR = "levar|leva|levam|levo|levamos|levou|levaram|levando|levado|leve|levem|levará|levarão"
+# Até duas palavras podem ficar entre o modal e o verbo ("deve ainda ter", "pode também ter").
+# Um modal logo antes do auxiliar, mesmo em outra linha da frase, protege o achado.
 MODAL_PERFECT_PREFIX = re.compile(
-    r"\b(?:(?:may|might|could|should|would|must|can|will|shall)(?:n['’]t)?"
-    r"|cannot|can['’]t|won['’]t|shan['’]t)"
-    r"(?:\s+(?:not|already|also|ever|even|just|never|still|very|well|\w+ly)){0,2}\s+$",
+    r"\b(?:pode|podem|posso|podemos|poderia|poderiam|deve|devem|devemos|deveria|deveriam"
+    r"|precisa|precisam)(?:\s+(?:não|já|também|ainda|talvez|\w+mente)){0,2}\s+$",
     re.I,
 )
 
@@ -50,44 +61,67 @@ RULES = [
      re.compile(r";"),
      "O STE proíbe o ponto e vírgula (regra 8.1). Divida em frases separadas."),
     ("phrasal-verb", "advisory-free",
-     re.compile(r"\b(spin(?:ning|s)? up|spun up|reach(?:ing|es|ed)? out|div(?:e|es|ing|ed) into|dove into|kick(?:ing|s|ed)? off|circl(?:e|es|ing|ed) back|touch(?:ing|es|ed)? base)\b", re.I),
-     "Phrasal verb leve. Use o verbo simples único (start, contact, read, begin)."),
+     re.compile(r"\b(?:(?:" + DAR + r")\s+(?:in[íi]cio|continuidade|seguimento|andamento"
+                r"|prosseguimento|uma\s+olhada)"
+                r"|(?:" + FAZER + r")\s+uso\s+d(?:e|o|a|os|as)"
+                r"|(?:" + LEVAR + r")\s+a\s+cabo)\b", re.I),
+     "Locução com verbo-suporte. Use o verbo simples (iniciar, continuar, usar, executar, examinar)."),
     ("marketing-adjective", "advisory-free",
-     re.compile(r"\b(seamless(?:ly)?|robust(?:ly)?|cutting-edge|effortless(?:ly)?|blazing[- ]fast|world-class|state-of-the-art|game-chang(?:ing|er))\b", re.I),
+     re.compile(r"\b(?:robust[oa]s?|poderos[oa]s?|inovador(?:a|es|as)?|revolucion[áa]ri[oa]s?"
+                r"|disrupt[íi]v[oa]s?|incr[íi]ve(?:l|is)|ultrarr[áa]pid[oa]s?|de\s+ponta"
+                r"|de\s+[úu]ltima\s+gera[çc][ãa]o|de\s+classe\s+mundial|sem\s+esfor[çc]o"
+                r"|sem\s+complica[çc](?:[ãa]o|[õo]es)"
+                r"|seamless|cutting-edge|game-changer|state-of-the-art)\b", re.I),
      "Adjetivo de marketing. Apague-o ou substitua-o pela medida que comprova a afirmação."),
     ("nominalization", "advisory-free",
-     re.compile(r"\b(perform|performs|performed|conduct|conducts|conducted|carry out|carries out|carried out)\s+(?:a|an|the)\s+\w+(?:tion|sion|ment|ance|ence|ysis)\b", re.I),
-     "Ação congelada em substantivo. Use o verbo (analyze, e não perform an analysis of)."),
+     re.compile(r"\b(?:(?:realiz|efetu)(?:ar|a|am|o|amos|ou|aram|ando|ado|e|em|ar[áa]|ar[ãa]o)"
+                r"\s+(?:(?:a|as|o|os|uma|um)\s+)?\w*(?:ção|ções|são|sões|mento|mentos|agem|agens|ise|ises)\b"
+                r"|(?:" + FAZER + r")\s+(?:a|as|uma)\s+\w*(?:ção|ções|são|sões|agem|ise)\b"
+                r"|proced(?:er|e|em|eu|eram|endo|a|am|emos|erá|erão)\s+(?:à|às|ao|aos)\s+"
+                r"\w*(?:ção|são|mento|agem|ise)\b)", re.I),
+     "Ação congelada em substantivo. Use o verbo (analise, e não realize uma análise de)."),
     ("passive-voice", "advisory",
-     re.compile(r"\b(is|are|was|were|been|being)\s+(\w+ed|" + PASSIVE_PARTICIPLES + r")\b(?!\s+(?:to|for|by)\s+\w+ing)", re.I),
-     "Possível voz passiva. Nomeie o agente e use um verbo na voz ativa, a menos que o agente seja desconhecido ou irrelevante."),
+     re.compile(r"\b(?:é|são|foi|foram|era|eram|será|serão|seria|seriam|sido|sendo|fosse|fossem|for|forem)"
+                # Palavras em -ado/-ido que não são particípio: "não é nada", "são dados de teste".
+                r"\s+(?!(?:nada|cada|vida|ida|lados?|dados?|resultados?|mercados?|teclados?"
+                r"|significados?|sentidos?)\b)"
+                r"(?:" + REGULAR_PARTICIPLE + r"[oa]s?|" + PASSIVE_PARTICIPLES + r")\b"
+                r"(?!\s+(?:para|por)\s+\w+(?:ar|er|ir|ndo)\b)", re.I),
+     "Possível voz passiva. Nomeie o agente e use a voz ativa, a menos que o agente seja desconhecido ou irrelevante."),
     ("present-perfect", "advisory",
-     # modal + infinitivo perfeito ("may have failed") é uma ressalva protegida, não present perfect
-     re.compile(r"(?<!\bmay )(?<!\bmight )(?<!\bcould )(?<!\bshould )(?<!\bwould )(?<!\bmust )\b(has|have|had)\s+(?:been\s+)?(?:\w+(?:ed|en)|" + IRREGULAR_PARTICIPLES + r")\b", re.I),
-     "Tempo composto. Use passado ou presente simples, a menos que a relevância atual seja o ponto (nesse caso, mantenha e sinalize)."),
+     # Tempo composto: auxiliar flexionado + particípio masculino singular (invariável). O infinitivo
+     # "ter" não entra, então "pode ter falhado" é ressalva protegida. Substantivos comuns ficam de fora.
+     re.compile(r"\b(?:tem|têm|tenho|temos|tens|tinha|tinham|tínhamos|tinhas|havia|haviam|havíamos)\s+"
+                r"(?:sido\s+)?(?!(?:dado|resultado|pedido|chamado|cuidado|sentido|lado|mercado"
+                r"|teclado|significado|estado)\b)"
+                r"(?:" + REGULAR_PARTICIPLE + r"o|" + IRREGULAR_PARTICIPLES + r")\b", re.I),
+     "Tempo composto. Use o pretérito perfeito simples ou o presente (recebemos, e não temos recebido), a menos que a ação contínua ou repetida seja o ponto (nesse caso, mantenha e sinalize)."),
+    ("gerundismo", "advisory-free",
+     re.compile(r"\b(?:vou|vai|vamos|vão|irei|irá|iremos|irão)\s+estar\s+\w+ndo\b", re.I),
+     "Gerundismo. Use o futuro simples ou o presente (enviaremos, enviamos)."),
 ]
 
 # Uma palavra, um sentido: grupos de verbos que costumam ser alternados para a mesma ação.
-# Apenas pares cujos membros são realmente intercambiáveis — error/fault/failure
-# são conceitos distintos e ficam de fora.
+# Apenas pares cujos membros são realmente intercambiáveis: erro, falha e defeito são conceitos
+# distintos e ficam de fora.
 SYNONYM_GROUPS = [
-    ("check", "verify", "confirm", "validate"),
-    ("delete", "remove", "erase"),
-    ("start", "launch", "begin", "initiate"),
-    ("stop", "halt", "terminate"),
-    ("show", "display"),
-    ("use", "utilize", "employ"),
-    ("fix", "repair", "correct"),
-    ("send", "transmit"),
-    ("get", "retrieve", "fetch", "obtain"),
-    ("change", "modify", "alter"),
+    ("verificar", "conferir", "checar", "validar"),
+    ("excluir", "apagar", "remover", "deletar"),
+    ("iniciar", "inicializar", "começar"),
+    ("parar", "interromper", "encerrar"),
+    ("mostrar", "exibir"),
+    ("usar", "utilizar", "empregar"),
+    ("corrigir", "consertar", "reparar"),
+    ("enviar", "mandar", "transmitir"),
+    ("obter", "recuperar", "buscar"),
+    ("alterar", "mudar", "modificar"),
 ]
 
 MAX_WORDS = 25  # limite para descrições; o limite para instruções é 20, mas não dá para detectar sem contexto
 
 CODE_FENCE = re.compile(r"^(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"`[^`]*`")
-# Um nome de arquivo solto é código, não um verbo: "verify-geometry.py" não nomeia ação.
+# Um nome de arquivo solto é código, não um verbo: "verificar-geometria.py" não nomeia ação.
 # O lookbehind só inicia uma correspondência no início de um token.
 FILE_NAME = re.compile(
     r"(?<![\w./\\:-])[\w./\\:-]*[\w-]\.(?i:py|md|ps1|sh|json|ya?ml|txt|html?|js|css|R|qmd|docx|pptx|xlsx|pdf|png|svg|csv)\b"
@@ -141,7 +175,7 @@ UNICODE_SPACE = frozenset("\t\n\f\r \xa0           "
 LIST_ITEM_START = re.compile(
     r"^(?P<indent> {0,3})(?P<marker>[-*+]|[0-9]+[.)])(?P<gap> +)(?P<body>.*)$"
 )
-CONJUNCTION_END = re.compile(r"\b(?:and|or)\s*$", re.I)
+CONJUNCTION_END = re.compile(r"\b(?:e|ou)\s*$", re.I)
 TABLE_SEPARATOR_CELL = re.compile(r"^:?-+:?$")
 # Cabeçalhos, quebras temáticas, delimitadores de front matter e linhas HTML ficam isolados.
 STANDALONE_LINE = re.compile(r"^ {0,3}(?:#|<|(?:[-*_=] *){3,}$)")
@@ -179,14 +213,76 @@ DELIMITER_RUN = re.compile(r"\*+|_+")
 EMPHASIS_RUN = re.compile(r"\*+|_+|~{1,100}")
 OPENERS = "\"'“‘([*_"
 # Abreviações cujo ponto nunca encerra uma frase.
-ABBREVIATIONS = {"vs.", "cf.", "approx.", "mr.", "mrs.", "ms.", "dr.", "fig.", "no."}
-# Siglas com pontos, como "e.g." e "U.S.", encerram uma frase somente quando a
+ABBREVIATIONS = {"sr.", "sra.", "srta.", "dr.", "dra.", "prof.", "profa.", "ex.", "pág.", "págs.", "aprox.", "obs.", "art.", "cap.", "fig.", "vol.", "nº.", "vs.", "cf."}
+# Siglas com pontos, como "E.U.A." e "a.C.", encerram uma frase somente quando a
 # palavra seguinte começa com letra maiúscula.
 DOTTED_ABBREVIATION = re.compile(r"(?:[a-z]\.){2,}", re.I)
 
 
+# Vogais aceitam a forma acentuada: "ará" casa com "ara", "excluído" com "excluido".
+_VOWEL_VARIANTS = {"a": "aáàâã", "e": "eéê", "i": "iíî", "o": "oóôõ", "u": "uúû"}
+# Sufixos das conjugações regulares (-ar, -er, -ir), sem acento.
+_SUFFIXES = {
+    "ar": ("ar", "a", "as", "am", "o", "amos", "ou", "aram", "ando", "ado", "ada", "ados", "adas",
+           "ei", "e", "es", "em", "emos", "arei", "aremos", "ara", "arao", "aria", "ariam", "ava", "avam"),
+    "er": ("er", "e", "es", "em", "o", "emos", "eu", "eram", "endo", "ido", "ida", "idos", "idas",
+           "a", "as", "am", "amos", "erei", "eremos", "era", "erao", "eria", "eriam", "ia", "iam"),
+    "ir": ("ir", "e", "es", "em", "o", "imos", "iu", "iram", "indo", "ido", "ida", "idos", "idas",
+           "a", "as", "am", "amos", "irei", "iremos", "ira", "irao", "iria", "iriam", "ia", "iam"),
+}
+# Nos verbos em -ar, estes sufixos do presente do subjuntivo usam o radical de _subjunctive_stem.
+_SUBJUNCTIVE = ("e", "es", "em", "emos")
+# Formas que a conjugação regular não gera porque o radical muda, somadas às geradas.
+_EXTRA_FORMS = {
+    "conferir": "confir(?:o|a|as|am)",
+    "corrigir": "corrij(?:o|a|as|am)",
+    "excluir": "exclu[ií]",
+}
+# Verbos irregulares: a lista completa das formas.
+_IRREGULAR_FORMS = {
+    "obter": ("obt[eéê]m|obtenho|obtemos|obteve|obtiveram|obtendo|obtido|obtida|obtidos|obtidas"
+              "|obtenha|obtenham|obter[áa]|obter"),
+}
+# Forma que tem a mesma grafia de outra palavra: "para" (preposição) não conta como "parar".
+_EXCLUDED_FORMS = {"parar": "para"}
+
+
+def _tolerant(suffix):
+    """Sufixo como regex em que cada vogal aceita a forma acentuada."""
+    return "".join(f"[{_VOWEL_VARIANTS[c]}]" if c in _VOWEL_VARIANTS else c for c in suffix)
+
+
+def _subjunctive_stem(stem):
+    """Radical do subjuntivo de um verbo em -ar: verifiqu-e, comec-e, pagu-e."""
+    if stem.endswith("c"):
+        return stem[:-1] + "qu"
+    if stem.endswith("ç"):
+        return stem[:-1] + "c"
+    if stem.endswith("g"):
+        return stem + "u"
+    return stem
+
+
+@functools.lru_cache(maxsize=None)
 def _word_re(base):
-    return re.compile(r"\b" + base + r"(?:s|es|ed|d|ing)?\b", re.I)
+    """Regex das formas flexionadas do infinitivo BASE, sem distinguir maiúsculas.
+
+    Monta o radical e os sufixos da conjugação regular do português, com as exceções de
+    radical (verificar -> verifique, começar -> comece) e de forma (conferir -> confira, obter).
+    """
+    if base in _IRREGULAR_FORMS:
+        alternatives = [_IRREGULAR_FORMS[base]]
+    else:
+        stem, ending = base[:-2], base[-2:]
+        alternatives = []
+        for suffix in _SUFFIXES[ending]:
+            root = _subjunctive_stem(stem) if ending == "ar" and suffix in _SUBJUNCTIVE else stem
+            alternatives.append(re.escape(root) + _tolerant(suffix))
+        if base in _EXTRA_FORMS:
+            alternatives.append(_EXTRA_FORMS[base])
+    excluded = _EXCLUDED_FORMS.get(base)
+    guard = f"(?!{excluded}\\b)" if excluded else ""
+    return re.compile(r"\b" + guard + "(?:" + "|".join(alternatives) + r")\b", re.I)
 
 
 def _count_words(text):
@@ -1764,7 +1860,7 @@ def _dangling_conjunction_findings(text, filename):
                 "rule": "dangling-conjunction",
                 "level": "advisory-free",
                 "match": end_line,
-                "message": "List item ends with a coordinating conjunction. Complete the item or join it with the next item.",
+                "message": "O item de lista termina com uma conjunção (e, ou). Complete o item ou junte-o ao item seguinte.",
             })
         index = next_index
     return findings
@@ -2260,7 +2356,7 @@ def lint(text, filename="<stdin>"):
                 findings.append({"file": filename, "line": lineno, "col": col,
                                  "rule": "synonym-rotation", "level": "advisory-free",
                                  "match": match,
-                                 "message": f"'{base}' and '{first_base}' name the same action. Pick one and use it every time."})
+                                 "message": f"'{base}' e '{first_base}' nomeiam a mesma ação. Escolha um e use-o sempre."})
     findings.extend(_dangling_conjunction_findings(text, filename))
     findings.sort(key=lambda f: (f["line"], f["col"]))
     return findings, words_total
@@ -2277,18 +2373,46 @@ def report(findings, words_total, as_json, hard_count, baseline):
         print(f"{f['file']}:{f['line']}:{f['col']} {f['rule']}: {f['message']} [{f['match']}]")
     print(f"\n{len(findings)} violações ({hard_count} rígidas, linha de base {baseline}), "
           f"{words_total} palavras, {rate} por 100 palavras")
-    print("Hedges/modalidade (may, might, could) nunca são sinalizados: o grau de certeza é conteúdo.")
+    print("Ressalvas e modalidade (pode, poderia, deve, talvez) nunca são sinalizadas: o grau de certeza é conteúdo.")
 
 
 def selftest():
-    bad = ("The panel is removed; spin up the job. "
-           "Perform an analysis of the seamless log. "
-           "We have received the report.")
+    # O texto de exemplo dispara cada regra lexical (a).
+    bad = ("O painel é removido; ative o job. "
+           "Realize uma análise do log robusto. "
+           "Temos recebido o relatório. "
+           "Vamos estar enviando o arquivo. "
+           "Vamos dar início ao processo.")
     bad_findings, _ = lint(bad)
     rules = {f["rule"] for f in bad_findings}
-    for expected in ("semicolon", "phrasal-verb", "nominalization",
-                     "marketing-adjective", "passive-voice", "present-perfect"):
+    for expected in ("semicolon", "passive-voice", "nominalization", "marketing-adjective",
+                     "present-perfect", "gerundismo", "phrasal-verb"):
         assert expected in rules, (expected, bad_findings)
+    # (b) infinitivo, subjuntivo, futuro do pretérito e substantivos não são tempo composto
+    for text in ("A requisição pode ter falhado.", "Talvez tenha falhado.", "O arquivo tem dados.",
+                 "Ele tem cuidado com isso.", "O job teria falhado."):
+        findings, _ = lint(text)
+        assert not any(f["rule"] == "present-perfect" for f in findings), (text, findings)
+    # (c) adjetivos com acento no radical não são voz passiva; particípios em -ado/-ido são
+    for text in ("O valor é válido.", "O processo é rápido.", "O valor é sólido."):
+        findings, _ = lint(text)
+        assert not any(f["rule"] == "passive-voice" for f in findings), (text, findings)
+    for text in ("Os arquivos foram construídos ontem.", "O arquivo foi removido pelo agente.",
+                 "O relatório foi feito."):
+        findings, _ = lint(text)
+        assert any(f["rule"] == "passive-voice" for f in findings), (text, findings)
+    # (d) "pode estar falhando" é ressalva, não gerundismo
+    findings, _ = lint("O serviço pode estar falhando.")
+    assert not any(f["rule"] == "gerundismo" for f in findings), findings
+    # (e) rotação de sinônimos: o segundo verbo do grupo é sinalizado; um verbo repetido não
+    findings, _ = lint("Verifique o arquivo. Depois confira o log.")
+    assert any(f["rule"] == "synonym-rotation" for f in findings), findings
+    findings, _ = lint("Verifique o arquivo. Verifique o log.")
+    assert not any(f["rule"] == "synonym-rotation" for f in findings), findings
+    # (f) conjunção solta no fim de item de lista
+    for text in ("- Defina o alvo e", "- Registre o resultado ou"):
+        findings, _ = lint(text)
+        assert any(f["rule"] == "dangling-conjunction" for f in findings), (text, findings)
 
     # Variantes de título de admonition do MkDocs, incluindo várias classes e sem espaço.
     for title in (
@@ -2332,65 +2456,61 @@ def selftest():
     assert not ADMONITION_TITLE.fullmatch("!!!" + " " * 32000)
     # Muitas palavras de classe seguidas de um título quebrado também devem falhar sem retrocesso.
     assert not ADMONITION_TITLE.fullmatch("!!! " + "info " * 16000 + '"')
-    # ressalvas nunca devem ser sinalizadas, inclusive modal + infinitivo perfeito
-    findings, _ = lint("The request may have failed. It could be a timeout. "
-                       "The disk might have filled.")
+    # ressalvas nunca são sinalizadas; "pode ter falhado" usa o infinitivo, que não é tempo composto
+    findings, _ = lint("A requisição pode ter falhado. Pode ser um tempo limite. O disco pode ter enchido.")
     assert findings == [], findings
-    # particípios irregulares: "has run" é um tempo composto tanto quanto "has failed"
-    findings, _ = lint("The task has run. The job has set the flag. We have begun.")
+    # o particípio do tempo composto é masculino singular: "tem rodado", "tem definido", "temos começado"
+    findings, _ = lint("A tarefa tem rodado. O job tem definido a flag. Temos começado.")
     assert sum(1 for f in findings if f["rule"] == "present-perfect") == 3, findings
-    findings, _ = lint("The job may have run.")
+    findings, _ = lint("A tarefa pode ter rodado.")
     assert not any(f["rule"] == "present-perfect" for f in findings), findings
-    # Perfeitos modais continuam protegidos mesmo com negação e espaços variáveis.
-    for modal in ("may", "might", "could", "should", "would", "must"):
-        for gap in (" ", "  ", "\t", " not "):
-            findings, _ = lint(f"The task {modal}{gap}have run.")
-            assert not any(f["rule"] == "present-perfect" for f in findings), findings
-    findings, _ = lint("The task couldn't have run. The task MAY NOT HAVE RUN.")
+    # perfeitos modais: o infinitivo "ter" não é auxiliar, com qualquer modal, negação ou espaço
+    for modal in ("pode", "podem", "poderia", "deve", "devem", "precisa"):
+        for gap in (" ", "  ", "\t", " não "):
+            findings, _ = lint(f"A tarefa {modal}{gap}ter rodado.")
+            assert not any(f["rule"] == "present-perfect" for f in findings), (modal, gap, findings)
+    findings, _ = lint("A tarefa não pode ter rodado. A TAREFA PODE NÃO TER RODADO.")
     assert not any(f["rule"] == "present-perfect" for f in findings), findings
-    findings, _ = lint("It might already have finished. It could not possibly have run. "
-                       "It may never have started. It should probably have stopped.")
+    findings, _ = lint("Ela pode já ter terminado. Ela pode nunca ter começado. Ela deveria ter parado.")
     assert not any(f["rule"] == "present-perfect" for f in findings), findings
-    findings, _ = lint("It cannot have run. It won't have finished. It can't have stopped. "
-                       "It may well have failed. It may very well have failed.\n\n"
-                       "The request may\nhave failed.")
+    findings, _ = lint("Ela não poderia ter parado. Ela pode muito bem ter falhado. Ela não vai ter rodado.")
     assert not any(f["rule"] == "present-perfect" for f in findings), findings
     # um modal em um parágrafo anterior não protege o seguinte
-    findings, _ = lint("It may\n\nhave failed.")
+    findings, _ = lint("Ela pode\n\ntem falhado.")
     assert sum(f["rule"] == "present-perfect" for f in findings) == 1, findings
-    # o prefixo de citação e o marcador de lista são marcação: um modal no fim da
-    # linha anterior ainda protege o perfeito, também em uma citação e em uma lista
-    for text in ("> It may\n> have failed.", "> > It may\n> > have failed.",
-                 "It may\nhave failed.", "- It may\n  have run.", "> - It may\n>   have run."):
+    # o prefixo de citação e o marcador de lista são marcação: um modal no fim da linha anterior
+    # ainda protege o infinitivo, também em uma citação e em uma lista
+    for text in ("> Ela pode\n> ter falhado.", "> > Ela pode\n> > ter falhado.",
+                 "Ela pode\nter falhado.", "- Ela pode\n  ter rodado.", "> - Ela pode\n>   ter rodado."):
         findings, _ = lint(text)
         assert not any(f["rule"] == "present-perfect" for f in findings), (text, findings)
-    for text in ("> It may\n>\n> have failed.", "> It may\n>> have failed."):
+    for text in ("> Ela pode\n>\n> tem falhado.", "> Ela pode\n>> tem falhado."):
         findings, _ = lint(text)
         perfect_lines = [f["line"] for f in findings if f["rule"] == "present-perfect"]
         assert perfect_lines == [text.count("\n") + 1], (text, findings)
     # uma frase que uma quebra de linha divide é encontrada uma vez, onde começa, também em uma
     # citação e em um item de lista; uma linha em branco, um item de lista ou um trecho de código a encerra
-    for text, found in (("Next we spin\nup the server.", [("phrasal-verb", 1, 9)]),
-                        ("We perform an\ninstallation of it.", [("nominalization", 1, 4)]),
-                        ("The job has\nrun twice.", [("present-perfect", 1, 9)]),
-                        ("The file was\ndeleted by the job.", [("passive-voice", 1, 10)]),
-                        ("> We spin\n> up the server.", [("phrasal-verb", 1, 6)]),
-                        ("- We spin\n  up the server.", [("phrasal-verb", 1, 6)]),
-                        ("We spin up\nthe server.", [("phrasal-verb", 1, 4)]),
-                        ("The job may have\nrun twice.", []),
-                        ("We spin\n\nup the server.", []),
-                        ("We spin\n- up the server.", []),
-                        ("Run `spin`\nup the server.", []),
-                        ("| We spin |\n| up |", [])):
+    for text, found in (("Depois damos\ninício ao servidor.", [("phrasal-verb", 1, 8)]),
+                        ("Realizamos uma\ninstalação do sistema.", [("nominalization", 1, 1)]),
+                        ("O job tem\nrodado duas vezes.", [("present-perfect", 1, 7)]),
+                        ("O arquivo foi\nremovido pelo job.", [("passive-voice", 1, 11)]),
+                        ("> Damos\n> início ao servidor.", [("phrasal-verb", 1, 3)]),
+                        ("- Damos\n  início ao servidor.", [("phrasal-verb", 1, 3)]),
+                        ("Damos início\nao servidor.", [("phrasal-verb", 1, 1)]),
+                        ("O job pode ter\nrodado duas vezes.", []),
+                        ("Damos\n\ninício ao servidor.", []),
+                        ("Damos\n- início ao servidor.", []),
+                        ("Execute `dar`\ninício ao servidor.", []),
+                        ("| Damos |\n| início |", [])):
         findings, _ = lint(text)
         assert [(f["rule"], f["line"], f["col"]) for f in findings] == found, (text, findings)
     # um advérbio sem modal não é uma ressalva
-    findings, _ = lint("The task already has run. They probably have finished.")
+    findings, _ = lint("A tarefa já tem rodado. Eles provavelmente tem terminado.")
     assert sum(f["rule"] == "present-perfect" for f in findings) == 2, findings
-    findings, _ = lint("The task has run. We have begun. The flag is set.")
+    findings, _ = lint("A tarefa tem rodado. Temos começado. A flag é definida.")
     assert sum(f["rule"] == "present-perfect" for f in findings) == 2, findings
     assert any(f["rule"] == "passive-voice" for f in findings), findings
-    findings, _ = lint("The task is gone.")
+    findings, _ = lint("A tarefa é rápida.")
     assert not any(f["rule"] == "passive-voice" for f in findings), findings
     # blocos de código ignorados
     findings, _ = lint("```\nx = a; y = b\n```")
@@ -2407,187 +2527,187 @@ def selftest():
     findings, _ = lint("Text.\n\n> ```\n> x = a; y = b\n> ```\n\nProse; here.")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 7)], findings
     # a regra de conjunção solta usa o mesmo estado de cerca
-    findings, _ = lint("````md\n```\n- Do this and\n````")
+    findings, _ = lint("````md\n```\n- Do this e\n````")
     assert findings == [], findings
-    findings, _ = lint("- Do this\n  ````md\n  ```\n  code and\n  ````\n- Do that")
+    findings, _ = lint("- Do this\n  ````md\n  ```\n  code e\n  ````\n- Do that")
     assert findings == [], findings
     # ela rastreia blocos HTML: ali nenhuma cerca abre e nenhum item de lista começa
-    for text, lines in (("<div>\n```\n</div>\n\n- Open the valve and\n", [5]),
-                        ("<!--\n```\n-->\n- Open the valve and\n", [4]),
-                        ("<div>\n- Open the valve and\n</div>\n", []),
-                        ("- x\n<div>\n- y and\n", []),
+    for text, lines in (("<div>\n```\n</div>\n\n- Open the valve e\n", [5]),
+                        ("<!--\n```\n-->\n- Open the valve e\n", [4]),
+                        ("<div>\n- Open the valve e\n</div>\n", []),
+                        ("- x\n<div>\n- y e\n", []),
                         # um bloco HTML em um item, também na linha do marcador
-                        ("- Open the valve\n\n  <div>\n  ```\n  </div>\n\n- Close it and\n", [7]),
-                        ("- x\n  - y\n  <div>\n  ```\n  </div>\n\n- z and\n", [7]),
-                        ("- <pre>\n  ```\n  </pre>\n- y and\n", [4]),
+                        ("- Open the valve\n\n  <div>\n  ```\n  </div>\n\n- Close it e\n", [7]),
+                        ("- x\n  - y\n  <div>\n  ```\n  </div>\n\n- z e\n", [7]),
+                        ("- <pre>\n  ```\n  </pre>\n- y e\n", [4]),
                         # uma linha com menos recuo encerra o item, e o bloco HTML nele
-                        ("- x\n  <div>\n- y and\n", [3]),
-                        ("- <pre>\n```\n- y and\n```\n", []),
-                        ("- a\n  - b\n  <div>\n- c and\n", [4]),
+                        ("- x\n  <div>\n- y e\n", [3]),
+                        ("- <pre>\n```\n- y e\n```\n", []),
+                        ("- a\n  - b\n  <div>\n- c e\n", [4]),
                         # as linhas de um bloco <pre> ou de um comentário não são texto de item, e nenhum
                         # item começa ali; o GitHub oculta o texto após um comentário aberto
-                        ("- Close it\n  <pre>\n  ```\n  - Step and\n- Next\n", []),
-                        ("- a\n  <!--\n  x\n- b and\n", []),
-                        ("- a\n  <?php\n  x and\n- b\n", []),
+                        ("- Close it\n  <pre>\n  ```\n  - Step e\n- Next\n", []),
+                        ("- a\n  <!--\n  x\n- b e\n", []),
+                        ("- a\n  <?php\n  x e\n- b\n", []),
                         # um comentário aberto une os próximos itens até "-->"
-                        ("- Run tests and\n  <!-- pending\n- Next:\n  <!-- closes -->\n  finish the checklist.\n", []),
-                        ("- Run tests and\n  <!-- pending\n- Next\n", [1]),
+                        ("- Run tests e\n  <!-- pending\n- Next:\n  <!-- closes -->\n  finish the checklist.\n", []),
+                        ("- Run tests e\n  <!-- pending\n- Next\n", [1]),
                         # também a primeira linha desse bloco, quando ele permanece aberto
-                        ("- Change summary:\n  <!-- Explain the change and\n  include test results.\n", []),
-                        ("- <pre>Expected an expression after and\n  at parser.py:12\n", []),
-                        ("- Fix it\n  <!-- old -->\n  <pre>a</pre> and\n", [3]),
+                        ("- Change summary:\n  <!-- Explain the change e\n  include test results.\n", []),
+                        ("- <pre>Expected an expression after e\n  at parser.py:12\n", []),
+                        ("- Fix it\n  <!-- old -->\n  <pre>a</pre> e\n", [3]),
                         # O GitHub mostra o texto de um bloco <script>: ele escapa a tag
-                        ("- a\n  <script>\n  x and\n- b\n", [3]),
-                        ("- a\n  <!--\n- b and\n\n<div>\n-->\n</div>\n\n- c and\n", [9]),
+                        ("- a\n  <script>\n  x e\n- b\n", [3]),
+                        ("- a\n  <!--\n- b e\n\n<div>\n-->\n</div>\n\n- c e\n", [9]),
                         # em um item, o texto de um bloco <div> é texto do item: um marcador de lista
                         # ali inicia um item, como antes
-                        ("- <div>\n  ```\n  - Step and\n- Next\n", [3]),
-                        ("- a\n  - b\n  <div>\n  - c and\n  </div>\n", [4]),
-                        ("  <!--\n  ```\n- Open it and\n", []),
+                        ("- <div>\n  ```\n  - Step e\n- Next\n", [3]),
+                        ("- a\n  - b\n  <div>\n  - c e\n  </div>\n", [4]),
+                        ("  <!--\n  ```\n- Open it e\n", []),
                         # uma tag sozinha após uma linha de texto continua o parágrafo, então a
                         # cerca após ela abre
-                        ("Text\n<span>\n```\n```\n- a and\n", [5]),
-                        ("- x\n  <span>\n  ```\n  - y and\n  ```\n", []),
+                        ("Text\n<span>\n```\n```\n- a e\n", [5]),
+                        ("- x\n  <span>\n  ```\n  - y e\n  ```\n", []),
                         # um espaço sem quebra não é espaço em branco em uma tag
-                        ("<div\u00a0class=\"note\">\n- Next and\n", [2]),
-                        ("<br/>\u00a0\n- Next and\n", [2]),
+                        ("<div\u00a0class=\"note\">\n- Next e\n", [2]),
+                        ("<br/>\u00a0\n- Next e\n", [2]),
                         # uma linha com espaço sem quebra é texto, também após "#"
-                        ("#\u00a0Notes\n<img src=\"a.png\">\n- Run checks and\n", [3]),
-                        ("Text\n\u00a0\n<img src=\"a.png\">\n- Run checks and\n", [4]),
+                        ("#\u00a0Notes\n<img src=\"a.png\">\n- Run checks e\n", [3]),
+                        ("Text\n\u00a0\n<img src=\"a.png\">\n- Run checks e\n", [4]),
                         # uma linha só com ">" encerra o parágrafo, e um cabeçalho em uma citação também
-                        (">\n<img src=\"a.png\">\n- Run checks and\n", []),
-                        ("> # Head\n<img src=\"a.png\">\n- Run checks and\n", []),
+                        (">\n<img src=\"a.png\">\n- Run checks e\n", []),
+                        ("> # Head\n<img src=\"a.png\">\n- Run checks e\n", []),
                         # uma tag sozinha interrompe um parágrafo de uma citação ou de um item que
                         # a linha não contém, como no cmark-gfm
-                        ("> Note\n<img src=\"a.png\">\n- Run checks and\n", []),
-                        ("- a\n<span>\n- b and\n", []),
-                        ("- a\nlazy\n<span>\n- b and\n", []),
-                        ("- a\n  - b\n  text\n  <span>\n  ```\n  ```\n- c and\n", [7]),
-                        ("- a\n  - b\n\n  text\n  <span>\n  ```\n  ```\n- c and\n", [8]),
+                        ("> Note\n<img src=\"a.png\">\n- Run checks e\n", []),
+                        ("- a\n<span>\n- b e\n", []),
+                        ("- a\nlazy\n<span>\n- b e\n", []),
+                        ("- a\n  - b\n  text\n  <span>\n  ```\n  ```\n- c e\n", [7]),
+                        ("- a\n  - b\n\n  text\n  <span>\n  ```\n  ```\n- c e\n", [8]),
                         # "2." não pode interromper um parágrafo, então a linha da tag é texto de parágrafo
-                        ("Text\n2. Example\n<br>\n- Open the valve and\n", [4]),
-                        ("- a\n  Text\n  2. Example\n  <br>\n- Open the valve and\n", [5]),
-                        ("Text\n1. Example\n<br>\n- Open the valve and\n", []),
-                        ("Screenshot:\n2. <img src=\"example.png\">\n<br>\n- Run tests and\n", [4]),
-                        ("Text\n2. # Heading\n<br>\n- Run tests and\n", [4]),
+                        ("Text\n2. Example\n<br>\n- Open the valve e\n", [4]),
+                        ("- a\n  Text\n  2. Example\n  <br>\n- Open the valve e\n", [5]),
+                        ("Text\n1. Example\n<br>\n- Open the valve e\n", []),
+                        ("Screenshot:\n2. <img src=\"example.png\">\n<br>\n- Run tests e\n", [4]),
+                        ("Text\n2. # Heading\n<br>\n- Run tests e\n", [4]),
                         # um item vazio não pode interromper um parágrafo; um "-" vazio é um sublinhado setext
-                        ("Text\n1. \n<br>\n- Run tests and\n", [4]),
-                        ("Text\n* \n<br>\n- Run tests and\n", [4]),
-                        ("Text\n- \n<br>\n- Run tests and\n", []),
+                        ("Text\n1. \n<br>\n- Run tests e\n", [4]),
+                        ("Text\n* \n<br>\n- Run tests e\n", [4]),
+                        ("Text\n- \n<br>\n- Run tests e\n", []),
                         # suas linhas são texto de parágrafo: nenhum bloco HTML começa nelas
-                        ("Example:\n2. Steps\n   <details>\n   ```markdown\n- Run tests and\n   ```\n"
+                        ("Example:\n2. Steps\n   <details>\n   ```markdown\n- Run tests e\n   ```\n"
                          "   </details>\n", []),
-                        ("Text\n2. Steps and\n   <details>\n", []),
-                        ("Text\n2. Steps\n    <details>\n- Run tests and\n", [4]),
+                        ("Text\n2. Steps e\n   <details>\n", []),
+                        ("Text\n2. Steps\n    <details>\n- Run tests e\n", [4]),
                         # um sublinhado setext encerra o parágrafo, então "2." inicia uma lista
-                        ("Setup\n=====\n2. Install\n   - Linux\n   <div>Note</div>\n- Run tests and\n", [6]),
+                        ("Setup\n=====\n2. Install\n   - Linux\n   <div>Note</div>\n- Run tests e\n", [6]),
                         # um sublinhado preguiçoso é texto, e "<br>" após o item "2." é um bloco
-                        ("- Setup\n=====\n2. Install\n<br>\n- Run tests and\n", []),
+                        ("- Setup\n=====\n2. Install\n<br>\n- Run tests e\n", []),
                         # um bloco HTML em um item continua após um marcador de lista nele
-                        ("- <div>\n  ~~~\n  - Note\n  ~~~\n  </div>\n\n- Open the valve and\n", [7]),
-                        ("-     code\n  <div>Note</div>\n- Open the valve and\n", [3]),
-                        ("1. <details>\n   ~~~\n   - Linux\n   ~~~\n   </details>\n\n2. Run tests and\n", [7]),
-                        ("- <div>\n  - Note\n\n  ~~~\n  - x and\n  ~~~\n- y and\n", [7]),
-                        ("- <div>\n  ~~~\n  - Note\n    ~~~\n  </div>\n\n- Open the valve and\n", [7]),
+                        ("- <div>\n  ~~~\n  - Note\n  ~~~\n  </div>\n\n- Open the valve e\n", [7]),
+                        ("-     code\n  <div>Note</div>\n- Open the valve e\n", [3]),
+                        ("1. <details>\n   ~~~\n   - Linux\n   ~~~\n   </details>\n\n2. Run tests e\n", [7]),
+                        ("- <div>\n  - Note\n\n  ~~~\n  - x e\n  ~~~\n- y e\n", [7]),
+                        ("- <div>\n  ~~~\n  - Note\n    ~~~\n  </div>\n\n- Open the valve e\n", [7]),
                         # um bloco começa no recuo do item que contém a linha
                         ("- Example:\n  - Linux\n  <div>\n  ~~~\n  </div>\n\n    <div>\n    ~~~\n    </div>\n\n"
-                         "- Run tests and\n", [11]),
+                         "- Run tests e\n", [11]),
                         # após o bloco, as linhas ficam no item que continha o bloco
-                        ("- <div>\n  ~~~\n  - Note\n  </div>\n\n    <div>\n  ~~~\n    </div>\n\n- Run tests and\n",
+                        ("- <div>\n  ~~~\n  - Note\n  </div>\n\n    <div>\n  ~~~\n    </div>\n\n- Run tests e\n",
                          [10]),
-                        ("- <div>\n  ~~~\n  - Note\n\n    <div>\n  ~~~\n    </div>\n\n- Run tests and\n", [9]),
+                        ("- <div>\n  ~~~\n  - Note\n\n    <div>\n  ~~~\n    </div>\n\n- Run tests e\n", [9]),
                         # um marcador de lista na linha que encerra o bloco é texto do bloco
                         ("- <textarea>\n  ~~~\n  - Note </textarea>\n\n    <div>\n  ~~~\n    </div>\n\n"
-                         "- Run tests and\n", [9]),
-                        ("- <pre>\n  ~~~\n  - Note </pre>\n\n    <div>\n  ~~~\n    </div>\n\n- Run tests and\n", [9]),
+                         "- Run tests e\n", [9]),
+                        ("- <pre>\n  ~~~\n  - Note </pre>\n\n    <div>\n  ~~~\n    </div>\n\n- Run tests e\n", [9]),
                         # após cinco ou mais espaços, ou em um item vazio, o conteúdo do item
                         # começa uma coluna após o marcador, então o bloco HTML fica no item
-                        ("1.      code\n   <div>Note</div>\n2. Open the valve and\n", [3]),
-                        ("-   \n  <div>Note</div>\n- Open the valve and\n", [3]),
-                        ("-   \tcode\n  <div>Note</div>\n- Run tests and\n", [3]),
+                        ("1.      code\n   <div>Note</div>\n2. Open the valve e\n", [3]),
+                        ("-   \n  <div>Note</div>\n- Open the valve e\n", [3]),
+                        ("-   \tcode\n  <div>Note</div>\n- Run tests e\n", [3]),
                         # uma tabulação após o marcador inicia um item que pode conter um bloco HTML
-                        ("-\t# Heading\n  Text\n    <!--\n- Run tests and\n", [4]),
-                        ("- # H\n  Text\n    <!--\n- Run tests and\n", []),
-                        ("- Intro\n  Text\n    <!--\n- Run tests and\n", []),
-                        ("-\t\tcode\n  <div>Note</div>\n- Run tests and\n", [3]),
-                        ("-\t\n-\t\n  <div>\n- Run tests and\n", [4]),
+                        ("-\t# Heading\n  Text\n    <!--\n- Run tests e\n", [4]),
+                        ("- # H\n  Text\n    <!--\n- Run tests e\n", []),
+                        ("- Intro\n  Text\n    <!--\n- Run tests e\n", []),
+                        ("-\t\tcode\n  <div>Note</div>\n- Run tests e\n", [3]),
+                        ("-\t\n-\t\n  <div>\n- Run tests e\n", [4]),
                         # código indentado após o marcador não é parágrafo
-                        ("  - \tcode\n  -->\n  <br>\n- Run tests and\n", [4]),
+                        ("  - \tcode\n  -->\n  <br>\n- Run tests e\n", [4]),
                         # um bloco HTML na linha de um marcador com tabulação fica nesse item
-                        ("-\t<!--\n    <div>Example</div>\n    ~~~text\n\n    ~~~\n    -->\n- Run tests and\n", [7]),
-                        ("- Parent\n  -\t<!--\n    <div>Example</div>\n    ~~~text\n\n    ~~~\n    -->\n- Run tests and\n", [8]),
-                        ("- Parent\n  -\t<pre>\n    <div>Example</div>\n    ~~~text\n\n    ~~~\n    </pre>\n- Run tests and\n", [8]),
-                        ("- Parent\n  -\t<!--\n    note\n    -->\n  Finish and\n", [5]),
-                        ("- Parent\n  -\t<!--\n    ~~~\n    -->\n      <div>\n      ~~~\n      </div>\n- Run tests and\n", [8]),
-                        ("- Parent\n  -\t<pre>\n    </pre>\n      <div>\n      ~~~\n      </div>\n- Run tests and\n", [7]),
-                        ("- Parent\n  -\tExample\n    <!--\n    ~~~\n    -->\n      <div>\n      ~~~\n      </div>\n- Run tests and\n", [9]),
+                        ("-\t<!--\n    <div>Example</div>\n    ~~~text\n\n    ~~~\n    -->\n- Run tests e\n", [7]),
+                        ("- Parent\n  -\t<!--\n    <div>Example</div>\n    ~~~text\n\n    ~~~\n    -->\n- Run tests e\n", [8]),
+                        ("- Parent\n  -\t<pre>\n    <div>Example</div>\n    ~~~text\n\n    ~~~\n    </pre>\n- Run tests e\n", [8]),
+                        ("- Parent\n  -\t<!--\n    note\n    -->\n  Finish e\n", [5]),
+                        ("- Parent\n  -\t<!--\n    ~~~\n    -->\n      <div>\n      ~~~\n      </div>\n- Run tests e\n", [8]),
+                        ("- Parent\n  -\t<pre>\n    </pre>\n      <div>\n      ~~~\n      </div>\n- Run tests e\n", [7]),
+                        ("- Parent\n  -\tExample\n    <!--\n    ~~~\n    -->\n      <div>\n      ~~~\n      </div>\n- Run tests e\n", [9]),
                         # uma cerca em linha de marcador contém código até seu fim ou o fim do item
-                        ("- ~~~\n  <!--\n- Run tests and\n", [3]),
-                        ("- ```html\n  <pre>\n  ```\n- Run tests and\n", [4]),
-                        ("- Parent\n  -\t~~~\n    <!--\n- Run tests and\n", [4]),
-                        ("- Parent\n  Text\n  -\t~~~\n      <!--\n- Run tests and\n", [5]),
+                        ("- ~~~\n  <!--\n- Run tests e\n", [3]),
+                        ("- ```html\n  <pre>\n  ```\n- Run tests e\n", [4]),
+                        ("- Parent\n  -\t~~~\n    <!--\n- Run tests e\n", [4]),
+                        ("- Parent\n  Text\n  -\t~~~\n      <!--\n- Run tests e\n", [5]),
                         # a linha que abre essa cerca não é texto de item, o item pode fechar
                         # e, depois dele, uma cerca em um item de lista termina junto com seu item
-                        ("- ~~~ and\n  </div>\nText and\n", []),
-                        ("- ~~~\n  ~~~\n  - Note and\n", [3]),
-                        ("- ```\n  code\n  ```\n\n  ```\n  more\n\n- Run tests and\n", [8]),
-                        ("-\t~~~\n    code\n    ~~~\n    ~~~\n    more\n- Run tests and\n", [6]),
-                        ("- Parent\n  -\t~~~\n      code\n      ~~~\n  ~~~\n  more\n- Run tests and\n", [7]),
+                        ("- ~~~ e\n  </div>\nText e\n", []),
+                        ("- ~~~\n  ~~~\n  - Note e\n", [3]),
+                        ("- ```\n  code\n  ```\n\n  ```\n  more\n\n- Run tests e\n", [8]),
+                        ("-\t~~~\n    code\n    ~~~\n    ~~~\n    more\n- Run tests e\n", [6]),
+                        ("- Parent\n  -\t~~~\n      code\n      ~~~\n  ~~~\n  more\n- Run tests e\n", [7]),
                         # uma tabulação no intervalo vai até a próxima parada, também para essa cerca
-                        ("- \t~~~\n  - Run tests and\n", [2]),
-                        ("- \t\t~~~\n  - Run tests and\n", [2]),
+                        ("- \t~~~\n  - Run tests e\n", [2]),
+                        ("- \t\t~~~\n  - Run tests e\n", [2]),
                         # código indentado após o marcador não é texto de item
-                        ("-     Step and\n- Run tests\n", []),
+                        ("-     Step e\n- Run tests\n", []),
                         # um item vazio contém suas linhas a partir de uma coluna após o marcador,
                         # e uma tabulação no intervalo vai até a próxima parada, também para uma cerca posterior
-                        ("- ```\n  ```\n\n-   \n    ~~~\n  - Run tests and\n  ~~~\n", []),
-                        ("- ~~~\n  ~~~\n\n- \tStep\n    ~~~\n  - Run tests and\n", [6]),
-                        ("- ```\n  ```\n\n- \tcode\n   ~~~\n- Run tests and\n", []),
+                        ("- ```\n  ```\n\n-   \n    ~~~\n  - Run tests e\n  ~~~\n", []),
+                        ("- ~~~\n  ~~~\n\n- \tStep\n    ~~~\n  - Run tests e\n", [6]),
+                        ("- ```\n  ```\n\n- \tcode\n   ~~~\n- Run tests e\n", []),
                         # um item vazio termina em uma linha em branco após seu marcador, também após uma tabulação
-                        ("-   \n\n  <div>\n- Run tests and\n", []),
-                        ("-\t\n\n  <div>\n- Run tests and\n", []),
+                        ("-   \n\n  <div>\n- Run tests e\n", []),
+                        ("-\t\n\n  <div>\n- Run tests e\n", []),
                         # em um bloco HTML, e em um parágrafo de um item, o corpo de um
                         # marcador após cinco ou mais colunas é texto
-                        ("- <div>\n  -     Run tests and\n  </div>\n", [2]),
-                        ("- Text\n  2.     Step and\n", [2]),
+                        ("- <div>\n  -     Run tests e\n  </div>\n", [2]),
+                        ("- Text\n  2.     Step e\n", [2]),
                         # um item "-" vazio após um parágrafo é um sublinhado setext
-                        ("Heading\n-   \n  <div>\n- Run tests and\n", []),
-                        ("Heading\n-  \t\n  <div>\n- Run tests and\n", []),
+                        ("Heading\n-   \n  <div>\n- Run tests e\n", []),
+                        ("Heading\n-  \t\n  <div>\n- Run tests e\n", []),
                         # após código indentado com tabulação no intervalo, uma linha com quatro ou mais
                         # colunas a mais que uma coluna após o marcador é código, não HTML
-                        ("-   \tcode\n      <custom>\n    ~~~\n  - Run tests and\n    ~~~\n", []),
-                        ("-   \tcode\n      <!--\n- Run tests and\n", [3]),
+                        ("-   \tcode\n      <custom>\n    ~~~\n  - Run tests e\n    ~~~\n", []),
+                        ("-   \tcode\n      <!--\n- Run tests e\n", [3]),
                         # em outros casos, o item inicia um bloco HTML a partir de seu recuo de conteúdo,
                         # também após uma cerca na linha do marcador e após um bloco terminar
                         ("- \t~~~\n    ~~~\n      <!--\n    ~~~\n      -->\n    ~~~\n"
-                         "    command and\n    ~~~\n", []),
-                        ("- <div>\n  ~~~\n  - Note</div>\n\n  <!--\n  ~~~\n  -->\n- Run tests and\n",
+                         "    command e\n    ~~~\n", []),
+                        ("- <div>\n  ~~~\n  - Note</div>\n\n  <!--\n  ~~~\n  -->\n- Run tests e\n",
                          [8]),
                         # um item aninhado vazio com tabulação ou sem nada após o marcador,
                         # e um item aninhado com código indentado após uma tabulação, contêm uma cerca a partir
                         # de uma coluna após o marcador, então a cerca termina junto com o item
-                        ("- ~~~\n  ~~~\n  -\t\n    ~~~\n  - Run tests and\n", [5]),
-                        ("- ~~~\n  ~~~\n  -\t\tcode\n    ~~~\n  - Run tests and\n", [5]),
-                        ("- ~~~\n  ~~~\n  1.\n     ~~~\n  - Run tests and\n", [5]),
-                        ("- ~~~\n  ~~~\n  -\n  -\n    ~~~\n  - Run tests and\n", [6]),
+                        ("- ~~~\n  ~~~\n  -\t\n    ~~~\n  - Run tests e\n", [5]),
+                        ("- ~~~\n  ~~~\n  -\t\tcode\n    ~~~\n  - Run tests e\n", [5]),
+                        ("- ~~~\n  ~~~\n  1.\n     ~~~\n  - Run tests e\n", [5]),
+                        ("- ~~~\n  ~~~\n  -\n  -\n    ~~~\n  - Run tests e\n", [6]),
                         # um item vazio termina em uma linha em branco, e não pode interromper um
                         # parágrafo: a cerca fica no item externo
-                        ("- ~~~\n  ~~~\n  -\t\n\n    ~~~\n  - Run tests and\n", []),
-                        ("- ~~~\n  ~~~\n  text\n  *\n    ~~~\n  - Run tests and\n", []),
+                        ("- ~~~\n  ~~~\n  -\t\n\n    ~~~\n  - Run tests e\n", []),
+                        ("- ~~~\n  ~~~\n  text\n  *\n    ~~~\n  - Run tests e\n", []),
                         # após um item aninhado, também após uma linha preguiçosa de seu parágrafo, o
                         # item não tem parágrafo próprio, então um item vazio começa ali
-                        ("- ~~~\n  ~~~\n  -\tStep\n  -\n    ~~~\n  - Run tests and\n", [6]),
-                        ("- ~~~\n  ~~~\n  -\tStep\n  more\n  -\n    ~~~\n  - Run tests and\n", [7]),
-                        ("- ~~~\n  ~~~\n  -\t\tcode\n      more\n  -\n    ~~~\n  - Run tests and\n",
+                        ("- ~~~\n  ~~~\n  -\tStep\n  -\n    ~~~\n  - Run tests e\n", [6]),
+                        ("- ~~~\n  ~~~\n  -\tStep\n  more\n  -\n    ~~~\n  - Run tests e\n", [7]),
+                        ("- ~~~\n  ~~~\n  -\t\tcode\n      more\n  -\n    ~~~\n  - Run tests e\n",
                          [7]),
                         # texto após código indentado é um parágrafo do item externo
-                        ("- ~~~\n  ~~~\n  -\t\tcode\n  text\n  -\n    ~~~\n  - Run tests and\n",
+                        ("- ~~~\n  ~~~\n  -\t\tcode\n  text\n  -\n    ~~~\n  - Run tests e\n",
                          []),
                         # um item vazio sem nada após o marcador também contém a cerca
-                        ("- ~~~\n  ~~~\n-\n  ~~~\n- Run tests and\n", [5]),
-                        ("- ~~~\n  ~~~\n*\n  ~~~\n- Run tests and\n", [5]),
+                        ("- ~~~\n  ~~~\n-\n  ~~~\n- Run tests e\n", [5]),
+                        ("- ~~~\n  ~~~\n*\n  ~~~\n- Run tests e\n", [5]),
                         # "<br>" após um item inicia um bloco HTML fora da lista
-                        ("-\tText\n<br>\n- Run tests and\n", [])):
+                        ("-\tText\n<br>\n- Run tests e\n", [])):
         findings, _ = lint(text)
         assert [f["line"] for f in findings if f["rule"] == "dangling-conjunction"] == lines, (text, findings)
     # uma cerca citada termina com sua citação, e um ">" mais profundo em uma cerca é código
@@ -2600,7 +2720,7 @@ def selftest():
         findings, _ = lint(text)
         assert [f["line"] for f in findings if f["rule"] == "semicolon"] == lines, (text, findings)
     # o fim de uma cerca citada em um item de lista não une a próxima linha ao item
-    findings, _ = lint("- Item\n  > ```\n  > code\nProse and")
+    findings, _ = lint("- Item\n  > ```\n  > code\nProse e")
     assert findings == [], findings
     # uma tabulação é recuo até a próxima parada de 4, a partir de sua coluna real, também após ">"
     # um parágrafo de volta ao item pai, ou após uma citação no item, é prosa
@@ -2660,11 +2780,11 @@ def selftest():
                          ("- foo\n\n      ```\n  e;\n", [4])):
         findings, _ = lint(text)
         assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", n) for n in lines_], (text, findings)
-    # um nome de arquivo com extensão em maiúsculas não é verbo (#79)
-    findings, _ = lint("Check the figure. Then run Verify.PY now.\n")
+    # um nome de arquivo com extensão em maiúsculas, ou com nome de verbo, não é verbo (#79)
+    findings, _ = lint("Confira a figura. Depois execute Verificar.PY e verificar-geometria.py agora.\n")
     assert not any(f["rule"] == "synonym-rotation" for f in findings), findings
     # um trecho real ainda oculta o ponto e vírgula na linha seguinte
-    findings, _ = lint("See `the\ncode; here`\n")
+    findings, _ = lint("Veja `the\ncode; here`\n")
     assert not any(f["rule"] == "semicolon" for f in findings), findings
     # uma cerca na linha de um marcador de lista é código, então a prosa após ela é lida
     for text, line in (("- ```python\n  a; b\n  ```\n\nProse; here.", 5),
@@ -2686,7 +2806,7 @@ def selftest():
         findings, _ = lint(text)
         assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", line)], (text, findings)
     # uma cerca indentada com tabulação permanece em seu item de lista
-    findings, _ = lint("- Run the build and\n\t```\n\tmake\n\t```\n  check the log.")
+    findings, _ = lint("- Run the build e\n\t```\n\tmake\n\t```\n  check the log.")
     assert findings == [], findings
     # uma linha com ">" em um bloco HTML é texto, não uma cerca citada. Uma linha em branco encerra um
     # bloco que começa com uma tag, e uma cerca citada depois dele é uma cerca.
@@ -2735,7 +2855,7 @@ def selftest():
         findings, _ = lint(text)
         assert [f["line"] for f in findings if f["rule"] == "semicolon"] == lines, (text, findings)
     # uma cerca na coluna 0 encerra um item de lista
-    findings, _ = lint("- Do this and\n```\nx\n```\n  done")
+    findings, _ = lint("- Do this e\n```\nx\n```\n  done")
     assert [(f["rule"], f["line"]) for f in findings] == [("dangling-conjunction", 1)], findings
     # uma cerca citada também termina em uma linha com menos níveis de citação que não esteja em branco
     for text, line in (("> ```\n> x\nProse; here.", 3), ("> > ```\n> x; y", 2)):
@@ -2752,15 +2872,15 @@ def selftest():
     findings, _ = lint(f"> ```\n> x\n> ```\n> [!NOTE]\n> {body}")
     assert [f["rule"] for f in findings] == ["long-sentence"], findings
     # uma cerca citada após um item de lista não se junta ao item
-    findings, _ = lint("- Do this and\n\n> ```\n> code\n> ```\n  done")
+    findings, _ = lint("- Faça isto e\n\n> ```\n> code\n> ```\n  pronto")
     assert [f["rule"] for f in findings] == ["dangling-conjunction"], findings
     # todos os marcadores de lista suportados, variantes de maiúsculas e espaços finais
     findings, _ = lint(
-        "- Confirm the target and\n"
-        "* Record the result OR  \n"
-        "+ Close the panel\n"
-        "1. Start the task and\n"
-        "2) Stop the task OR"
+        "- Confirme o alvo e\n"
+        "* Registre o resultado OU  \n"
+        "+ Feche o painel\n"
+        "1. Inicie a tarefa e\n"
+        "2) Pare a tarefa OU"
     )
     dangling = [f for f in findings if f["rule"] == "dangling-conjunction"]
     assert len(dangling) == 4, dangling
@@ -2769,58 +2889,58 @@ def selftest():
     assert all(f["level"] == "advisory-free" for f in dangling), dangling
 
     # linhas de continuação válidas e código isolado de quatro espaços são ignorados
-    findings, _ = lint("  - Confirm the target and\n    record the result.")
+    findings, _ = lint("  - Confirme o alvo e\n    registre o resultado.")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint("- Confirm the target and\n\trecord the result.")
+    findings, _ = lint("- Confirme o alvo e\n\tregistre o resultado.")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings), findings
-    findings, _ = lint("- Confirm the target\n  and")
+    findings, _ = lint("- Confirme o alvo\n  e")
     dangling = [f for f in findings if f["rule"] == "dangling-conjunction"]
     assert len(dangling) == 1 and dangling[0]["line"] == 2, dangling
     assert dangling[0]["col"] == 3, dangling
-    findings, _ = lint("    - code and")
+    findings, _ = lint("    - código e")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint("> - Confirm the target and\n> - Record the result or")
+    findings, _ = lint("> - Confirme o alvo e\n> - Registre o resultado ou")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint("- Do this and\n~~~\ncode and\n~~~")
+    findings, _ = lint("- Faça isto e\n~~~\ncódigo e\n~~~")
     dangling = [f for f in findings if f["rule"] == "dangling-conjunction"]
     assert len(dangling) == 1 and dangling[0]["line"] == 1, dangling
-    findings, _ = lint("```text\n- code and\n```")
+    findings, _ = lint("```text\n- código e\n```")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
 
     # marcadores de um e três espaços e largura de continuação ordenada
-    findings, _ = lint(" - Start the task and\n   record the result.")
+    findings, _ = lint(" - Inicie a tarefa e\n   registre o resultado.")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint("-  Start the task and\n   record the result.")
+    findings, _ = lint("-  Inicie a tarefa e\n   registre o resultado.")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint("-\tStart the task and")
+    findings, _ = lint("-\tInicie a tarefa e")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint("   - Start the task and", filename="fixture.md")
+    findings, _ = lint("   - Inicie a tarefa e", filename="fixture.md")
     dangling = [f for f in findings if f["rule"] == "dangling-conjunction"]
     assert len(dangling) == 1 and dangling[0]["col"] == 4, dangling
     assert dangling[0]["file"] == "fixture.md"
-    assert dangling[0]["match"].endswith("and")
-    assert "Complete the item" in dangling[0]["message"]
-    findings, _ = lint("100. Start the task and\n  unrelated text")
+    assert dangling[0]["match"].endswith("e")
+    assert "Complete o item" in dangling[0]["message"]
+    findings, _ = lint("100. Inicie a tarefa e\n  texto sem relação")
     dangling = [f for f in findings if f["rule"] == "dangling-conjunction"]
     assert len(dangling) == 1, dangling
-    findings, _ = lint("- Start the task and.\n- Stop the task or,")
+    findings, _ = lint("- Inicie a tarefa e.\n- Pare a tarefa ou,")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint("- Start the task and\n\n  record the result.")
+    findings, _ = lint("- Inicie a tarefa e\n\n  registre o resultado.")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint("- Parent item and\n  - Nested item or")
+    findings, _ = lint("- Item pai e\n  - Item aninhado ou")
     dangling = [f for f in findings if f["rule"] == "dangling-conjunction"]
     assert [f["line"] for f in dangling] == [1, 2], dangling
 
     # prosa comum, código inline e código cercado são ignorados
-    findings, _ = lint("The process may include steps and")
+    findings, _ = lint("O processo pode incluir etapas e")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint("- Use `and` as a label")
+    findings, _ = lint("- Use `e` como rótulo")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint("- Combine `left` and `right`")
+    findings, _ = lint("- Combine `esquerda` e `direita`")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings), findings
-    findings, _ = lint("~~~\n- code and\n~~~")
+    findings, _ = lint("~~~\n- código e\n~~~")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
-    findings, _ = lint(("word " * 30).strip() + ".")
+    findings, _ = lint(("palavra " * 30).strip() + ".")
     assert any(f["rule"] == "long-sentence" for f in findings)
     # A sintaxe de tabela Markdown é layout, não prosa. Cada célula continua verificável.
     short_cell = " ".join(f"term{number}" for number in range(1, 25)) + "."
@@ -2853,23 +2973,23 @@ def selftest():
     assert len(long_sentences) == 1, long_sentences
     assert long_sentences[0]["match"] == "26 words", long_sentences
     # rotação de sinônimos: segundo membro sinalizado, o primeiro citado como referência
-    findings, _ = lint("Check the config file. Then verify the output. Verify twice.")
+    findings, _ = lint("Confira o arquivo de configuração. Depois verifique a saída. Verifique de novo.")
     rot = [f for f in findings if f["rule"] == "synonym-rotation"]
-    assert len(rot) == 1 and "'verify' and 'check'" in rot[0]["message"], rot
+    assert len(rot) == 1 and "'verificar' e 'conferir'" in rot[0]["message"], rot
     # um único termo consistente: sem sinalização
-    findings, _ = lint("Check the config. Check the output.")
+    findings, _ = lint("Confira a config. Confira a saída.")
     assert not any(f["rule"] == "synonym-rotation" for f in findings)
     # um nome de arquivo solto não é verbo
     findings, _ = lint(
-        "Check the figure before you export it. Then run verify-geometry.py on the exported file.")
+        "Confira a figura antes de exportá-la. Depois execute verificar-geometria.py no arquivo exportado.")
     assert not any(f["rule"] == "synonym-rotation" for f in findings), findings
-    findings, _ = lint("Check the figure. Then verify the exported file.")
+    findings, _ = lint("Confira a figura. Depois verifique o arquivo exportado.")
     assert any(f["rule"] == "synonym-rotation" for f in findings), findings
     # referências de caractere e alvos de link são marcação, não prosa
     findings, _ = lint("Press Ctrl&nbsp;C to stop &rarr; &#8594; &#x2192; now. "
-                       "See [the docs](https://x.io/a;b) or <https://x.io/a;b>.")
+                       "See [the docs](https://x.io/a;b) ou <https://x.io/a;b>.")
     assert not any(f["rule"] == "semicolon" for f in findings), findings
-    findings, _ = lint('See [a](https://x.io/a;b "Title") and [b](<a b;c>) and [c](a(b;c)).')
+    findings, _ = lint('See [a](https://x.io/a;b "Title") e [b](<a b;c>) e [c](a(b;c)).')
     assert not any(f["rule"] == "semicolon" for f in findings), findings
     # uma URL solta é um link no GitHub: seu ";" e suas palavras não são prosa, e um
     # ";" após ela é prosa, porque o GitHub o deixa fora do link
@@ -2886,7 +3006,7 @@ def selftest():
         findings, _ = lint(text)
         assert [f["rule"] for f in findings] == ["semicolon"], (text, findings)
     # texto entre parênteses que não é destino de link é prosa
-    findings, _ = lint("Read [this](seamless; now).")
+    findings, _ = lint("Leia [isto](robusto; agora).")
     assert [f["rule"] for f in findings] == ["marketing-adjective", "semicolon"], findings
     for text in ("See [a](b;c d).", "See [a](b(c;d).", "See [a](<b;c).", "See [a](b;c \"t\" x)."):
         findings, _ = lint(text)
@@ -2913,22 +3033,22 @@ def selftest():
                        ("See [a](b;c \"x\n2. y\") z.", []),
                        # uma crase em um destino é texto, e o que começa primeiro vence
                        ("See [a](https://x.io/a;b`c`tail).", []),
-                       ("See [x](a`b;c) and `d` e; f.", [(1, 25)]),
+                       ("See [x](a`b;c) e `d` e; f.", [(1, 23)]),
                        ("Run `a [b](c;d` now.", []),
                        ("A `` [a](b;c `` d) e; f", [(1, 21)]),
                        ("| A | B |\n|-|-|\n| [a](b;c`d`e) | x |", []),
                        # uma linha preguiçosa continua o parágrafo citado do link
                        ("> First line\nSee [a](b;c\n> ) now.", []),
                        # uma crase em um título é texto; um trecho de código após o link é um trecho
-                       ("See [a](b \"x`y\") and `z; w` now.", []),
+                       ("See [a](b \"x`y\") e `z; w` now.", []),
                        # em uma célula de tabela o link começa primeiro, e um bloco HTML não tem links
                        ("| A | B |\n|-|-|\n| [a](b`c) d; e` f | x |", [(3, 13)]),
                        ("<div>\nSee [a](b;c) now.\n</div>", [(2, 10)]),
                        # um cabeçalho não continua na linha seguinte
                        ("# See [a](b;c\n) now.", [(1, 12)]),
                        # um título que continua na linha seguinte também contém suas crases ali
-                       ("See [a](b \"x\ny`z\") and `w; v` q.", []),
-                       ("> See [a](b \"x\n> y\n> `z\") and `w; v` q.", []),
+                       ("See [a](b \"x\ny`z\") e `w; v` q.", []),
+                       ("> See [a](b \"x\n> y\n> `z\") e `w; v` q.", []),
                        ("See [a](b \"x\ny\") a; `b` c", [(2, 6)]),
                        # uma crase que nenhum trecho de código contém é texto, também após um link
                        ("See [a](b \"y`z\") ``c ` d`` text; last `.", [(1, 32)]),
@@ -2955,7 +3075,7 @@ def selftest():
                        ("[a\\](b;c) d", [(1, 7)]),
                        ("<https://example.com/\\``> visible; prose `.", [(1, 34)]),
                        ("<https://x.io/`a> b; c `.", [(1, 20)]),
-                       ("See <https://x.io/a`b> and `c; d` e.", []),
+                       ("See <https://x.io/a`b> e `c; d` e.", []),
                        ("`a <https://x` b; c>", [(1, 17)]),
                        # "](" é um link somente após um "[" do seu parágrafo que nenhum "]" fechou
                        ("](b \";\")", [(1, 6)]),
@@ -3046,10 +3166,10 @@ def selftest():
     assert semicolon_lines("- Press the ` key; it opens.\n- Run `x` now.\n") == [1]
     assert semicolon_lines("Press the ` key; it opens.\n# Run `x` now\n") == [1]
     assert semicolon_lines("Type ` to start; then stop.\n```\ncode\n```\nThe ` mark ends it.\n") == [1]
-    assert semicolon_lines("> A ` mark; here.\n>\n> And ` there; too.\n") == [1, 3]
+    assert semicolon_lines("> A ` mark; here.\n>\n> E ` there; too.\n") == [1, 3]
     assert semicolon_lines("# Title ` x\nText; with ` more\n") == [2]
     assert semicolon_lines("A ` mark; here.\n---\nAnd ` there; too.") == [1, 3]
-    assert semicolon_lines("> A ` mark; here.\n> > And ` there; too.") == [1, 2]
+    assert semicolon_lines("> A ` mark; here.\n> > E ` there; too.") == [1, 2]
     # um trecho ainda quebra dentro de um item de lista e de uma citação, também com sequência dupla
     assert semicolon_lines("Run `a;\nb` now.\n") == []
     assert semicolon_lines("- Run `a;\n  b` now.\n") == []
@@ -3097,15 +3217,15 @@ def selftest():
     findings, _ = lint("a; b", filename="x.md")
     assert findings[0]["file"] == "x.md"
     # o código inline é mascarado, não apagado, para que as colunas correspondam à fonte
-    findings, _ = lint("Run `make all` then spin up the node.")
+    findings, _ = lint("Execute `make all` e depois dê início ao nó.")
     phrasal = [f for f in findings if f["rule"] == "phrasal-verb"]
-    assert len(phrasal) == 1 and phrasal[0]["col"] == 21, phrasal
+    assert len(phrasal) == 1 and phrasal[0]["col"] == 29, phrasal
     # uma frase termina após aspas e colchetes de fechamento
     twenty = " ".join(["word"] * 20)
     findings, _ = lint(f'He asked "{twenty}?" Then {twenty} ended. (It {twenty}.) Next.')
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
     # abreviações não encerram uma frase
-    findings, _ = lint(f"Use a tool, e.g. the {twenty} linter here now.")
+    findings, _ = lint(f"Use uma ferramenta, ex. a {twenty} linter aqui agora.")
     assert any(f["rule"] == "long-sentence" for f in findings), findings
     findings, _ = lint(f"Compare A vs. B in the {twenty} test.")
     assert any(f["rule"] == "long-sentence" for f in findings), findings
@@ -3118,7 +3238,7 @@ def selftest():
     assert any(f["rule"] == "long-sentence" for f in findings), findings
     # o front matter inicial é ignorado, exceto sua description; os números de linha após ele continuam corretos
     findings, words_total = lint(f"---\nname: x\ndescription: {twenty} {twenty}.\n"
-                                 "tags:\n  - a and\n---\nThe job is robust.")
+                                 "tags:\n  - a e\n---\nO job é robusto.")
     assert [(f["line"], f["rule"]) for f in findings] == [
         (3, "long-sentence"), (7, "marketing-adjective")], findings
     assert words_total == 44, words_total
@@ -3127,8 +3247,8 @@ def selftest():
             ("---\nname: x\ndescription: Applies to `thor/` only; the rules are in a file.\n---\n\nText.\n",
              [(3, 37, "semicolon")]),
             ('---\ndescription: "Use it; then stop."\n---\n', [(2, 21, "semicolon")]),
-            ("---\ndescription: >-\n    Use it\n    robustly; then stop.\nname: x\n---\n",
-             [(4, 5, "marketing-adjective"), (4, 13, "semicolon")]),
+            ("---\ndescription: >-\n    Use it\n    robusto; then stop.\nname: x\n---\n",
+             [(4, 5, "marketing-adjective"), (4, 12, "semicolon")]),
             ("---\ndescription: Use `a\n  b; c` now; stop.\n---\n", [(3, 12, "semicolon")]),
             ("---\ndescription: ```\n---\n\nProse; here.\n", [(5, 6, "semicolon")]),
             ("---\n# note\nname: x\n---\n", []),
@@ -3149,17 +3269,17 @@ def selftest():
             ("---\ndescription: \\```;``\n---\n", []),
             # um "#" entre aspas, em um escalar em bloco ou dentro de uma palavra é texto
             ("---\ndescription: \"Read # the; file.\"\n---\n", [(2, 25, "semicolon")]),
-            ("---\ndescription: 'It''s robust' # c\n---\n", [(2, 21, "marketing-adjective")]),
-            ("---\ndescription: >\n  a # robust; b\n---\n", [(3, 7, "marketing-adjective"), (3, 13, "semicolon")]),
+            ("---\ndescription: 'It''s robusto' # c\n---\n", [(2, 21, "marketing-adjective")]),
+            ("---\ndescription: >\n  a # robusto; b\n---\n", [(3, 7, "marketing-adjective"), (3, 14, "semicolon")]),
             ("---\ndescription: a#b; c\n---\n", [(2, 17, "semicolon")]),
             # a chave "description" entre aspas é a mesma chave
-            ("---\n\"description\": robust;\n---\n", [(2, 16, "marketing-adjective"), (2, 22, "semicolon")]),
+            ("---\n\"description\": robusto;\n---\n", [(2, 16, "marketing-adjective"), (2, 23, "semicolon")]),
             ("---\n'description' : a; b\n---\n", [(2, 18, "semicolon")]),
             ("---\n\"description\": |\n  a; b\n---\n", [(3, 4, "semicolon")]),
             ("---\n\"descriptions\": a; b\n---\n", []),
             # uma linha posterior que começa com a chave pode estar em um valor entre aspas de outra chave
-            ("---\ndescription: robust;\nexample: \"foo\ndescription: plain\"\n---\n",
-             [(2, 14, "marketing-adjective"), (2, 20, "semicolon")]),
+            ("---\ndescription: robusto;\nexample: \"foo\ndescription: plain\"\n---\n",
+             [(2, 14, "marketing-adjective"), (2, 21, "semicolon")]),
             # um comentário após um escalar em bloco tem menos recuo que seu texto
             ("---\ndescription: |\n    Use it.\n  # robust; note\n---\n", []),
             # chaves entre aspas, chaves com espaços e chaves com outros caracteres são YAML
@@ -3236,7 +3356,7 @@ def selftest():
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
     findings, _ = lint(f"_Note._ The {twenty} more words here now.")
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
-    findings, _ = lint(f"See **e.g.** the {twenty} linter here now.")
+    findings, _ = lint(f"Veja **ex.** a {twenty} linter aqui agora.")
     assert any(f["rule"] == "long-sentence" for f in findings), findings
     # o marcador de fechamento encerra a frase também quando a sequência abre antes de um código
     # trecho, em uma frase anterior, ou após pontuação, quando sequências se aninham, quando a
@@ -3300,11 +3420,11 @@ def selftest():
                  f"**Note:** the {twenty} words match file.* here.",
                  f"*Note* the {twenty} words match file.* here.",
                  f"\\*Note: the {twenty} words match file.* here.",
-                 f"Read **.md files and {twenty} end.*) then go.",
-                 f"«**`code` six.* and the {twenty} more words end.**",
-                 f"{twenty} name snake_case and end._ then go on and on.",
-                 f"{twenty} name __init__ and end.__ then go on and on.",
-                 f"The {twenty} words <https://example.com/a_b>._ then go on and on.",
+                 f"Read **.md files e {twenty} end.*) then go.",
+                 f"«**`code` six.* e the {twenty} more words end.**",
+                 f"{twenty} name snake_case e end._ then go on e on.",
+                 f"{twenty} name __init__ e end.__ then go on e on.",
+                 f"The {twenty} words <https://example.com/a_b>._ then go on e on.",
                  f"See <https://example.com/_notes> file._ then the {twenty} words go on.",
                  f"See [it](https://a.b/_x) file._ then the {twenty} words go on.",
                  f"See <span title=\"_a\">x</span> file._ then the {twenty} words go on.",
@@ -3354,7 +3474,7 @@ def selftest():
     findings, _ = lint("*a " * 30000 + "c_ " * 30000 + "end.*")
     assert [f["match"] for f in findings if f["rule"] == "long-sentence"] == ["60001 words"], findings
     # uma abreviação com pontos encerra uma frase antes de uma palavra com maiúscula
-    findings, _ = lint(f"The team shipped it in the U.S. Then {twenty} today.")
+    findings, _ = lint(f"A equipe enviou em E.U.A. Depois {twenty} hoje.")
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
     # itens de lista aninhados, itens de lista citados e linhas HTML encerram um bloco de prosa
     for text in (f"- First item\n    - First {twenty} line\n      - Second {twenty} line",
@@ -3368,7 +3488,7 @@ def selftest():
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
     # uma linha de continuação preguiçosa, sem ">", permanece na frase citada
     lazy_quote = ("The agent reads each line of the log file from the local disk "
-                  "into a buffer and writes the words to the output in one order.")
+                  "into a buffer e writes the words to the output in one order.")
     for text in ("> " + lazy_quote.replace(" disk ", " disk\n"),
                  "> " + lazy_quote.replace(" disk ", " disk\n> ")):
         findings, _ = lint(text)
@@ -3389,7 +3509,7 @@ def selftest():
     # pontuação solta não é palavra: separadores de trecho de código e travessões com espaço
     for separator in (", ", " ", " / "):
         names = separator.join(f"`a{number}`" for number in range(30))
-        findings, _ = lint(f"The adapters are {names}.")
+        findings, _ = lint(f"Os adaptadores são {names}.")
         assert not any(f["rule"] == "long-sentence" for f in findings), (separator, findings)
     findings, _ = lint(" ".join(f"term{number}" for number in range(1, 25)) + " — term25.")
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
@@ -3447,6 +3567,19 @@ def selftest():
         else:
             raise AssertionError(bad)
     assert _rule_list("passive-voice,present-perfect") == {"passive-voice", "present-perfect"}
+    assert _rule_list("gerundismo") == {"gerundismo"}
+    with tempfile.TemporaryDirectory() as tmp:
+        gerund = os.path.join(tmp, "gerund.md")
+        with open(gerund, "w", encoding="utf-8") as fh:
+            fh.write("Vamos estar enviando o arquivo.\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert main([gerund, "--json"]) == 1
+        assert [f["rule"] for f in json.loads(out.getvalue())["violations"]] == ["gerundismo"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert main([gerund, "--json", "--disable", "gerundismo"]) == 0
+        assert json.loads(out.getvalue())["count"] == 0, out.getvalue()
     # um bloco HTML em um bloco de citação contém texto, e termina com sua citação
     findings, _ = lint("> <div>\n> ```\n> This is prose; keep it.\n> ```\n> </div>")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 3)], findings
@@ -3488,6 +3621,11 @@ def _non_negative_int(value):
 
 
 def main(argv):
+    # Texto em português tem acentos: no Windows, a entrada e a saída padrão usam a página de
+    # código do console (cp1252) e corrompem "início" e "análise" antes que as regras os vejam.
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, ValueError):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
         prog="ste-lint.py", allow_abbrev=False,
         description="Linter determinístico para as regras estruturais do STE. "
