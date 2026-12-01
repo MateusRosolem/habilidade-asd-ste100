@@ -1,13 +1,13 @@
-# Linter Edge Cases
+# Casos-limite do linter
 
-This file has intentional structural violations. Use it to test the linter.
+Este arquivo contém violações estruturais intencionais. Use-o para testar o linter.
 
-## Incomplete list items
+## Itens de lista incompletos
 
 - Set the target and
 - Record the result or
 
-## Fenced code
+## Bloco de código cercado
 
 ~~~text
 - This line ends with and

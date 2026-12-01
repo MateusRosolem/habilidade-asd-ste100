@@ -1,8 +1,8 @@
 {
   "name": "asd-ste100",
-  "description": "Rewrite ambiguous English into ASD-STE100 Simplified Technical English",
+  "description": "Reescreve textos em inglês ambíguos no Simplified Technical English da ASD-STE100",
   "version": "0.4.1",
   "author": { "name": "danyuchn" },
-  "repository": "https://github.com/danyuchn/asd-ste100-skill",
+  "repository": "https://github.com/MateusRosolem/habilidade-asd-ste100",
   "license": "MIT"
 }

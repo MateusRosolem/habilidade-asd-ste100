@@ -1,59 +1,59 @@
-# ASD-STE100 Writing Rules — Summary and Sources
+# Regras de escrita do ASD-STE100 — resumo e fontes
 
-This file summarizes the public, official description of ASD-STE100 (Simplified Technical English). It paraphrases rule *categories*. It does not reproduce the standard's text or its ~900-word dictionary verbatim. For the authoritative document, request the free download at the official site.
+Este arquivo resume a descrição pública e oficial do ASD-STE100 (Simplified Technical English). Ele parafraseia *categorias* de regras. Não reproduz o texto do padrão nem seu dicionário de cerca de 900 palavras, palavra por palavra. Para o documento autoritativo, solicite o download gratuito no site oficial.
 
-## What ASD-STE100 Is
+## O que é o ASD-STE100
 
-ASD-STE100 is a controlled natural language, first released in 1986 (as AECMA Document PSC-85-16598) by what is now ASD (the AeroSpace and Defense Industries Association of Europe). It was built at the request of European airlines — most staffed by non-native English speakers — who needed maintenance documentation that could not be misread, because a misread instruction on an aircraft can kill people. The standard is maintained by the Simplified Technical English Maintenance Group (STEMG) and has been free to download since Issue 6 (2013). The current edition is Issue 9 (January 2025).
+O ASD-STE100 é uma linguagem natural controlada, lançada pela primeira vez em 1986 (como AECMA Document PSC-85-16598) pelo que hoje é a ASD (AeroSpace and Defense Industries Association of Europe). Foi criada a pedido de companhias aéreas europeias — a maioria com equipes de falantes não nativos de inglês — que precisavam de documentação de manutenção que não pudesse ser mal interpretada, porque uma instrução mal interpretada em uma aeronave pode matar pessoas. O padrão é mantido pelo Simplified Technical English Maintenance Group (STEMG) e é gratuito para download desde a Issue 6 (2013). A edição atual é a Issue 9 (janeiro de 2025).
 
-## Structure
+## Estrutura
 
-- **53 writing rules across 9 sections** covering word choice, grammar, sentence structure, and style.
-- **A dictionary** of roughly 900 approved words, each restricted to one meaning and one part of speech, plus roughly 1,200 words to avoid with suggested replacements.
-- **A terminology allowance**: organizations may define their own dictionary of approved technical nouns and verbs beyond the base ~900 words, for domain-specific vocabulary the base dictionary can't cover.
+- **53 regras de escrita distribuídas em 9 seções**, cobrindo escolha de palavras, gramática, estrutura de frases e estilo.
+- **Um dicionário** de cerca de 900 palavras aprovadas, cada uma restrita a um significado e a uma classe gramatical, mais cerca de 1.200 palavras a evitar, com substituições sugeridas.
+- **Uma permissão de terminologia**: as organizações podem definir seu próprio dicionário de substantivos e verbos técnicos aprovados, além das cerca de 900 palavras-base, para vocabulário específico de domínio que o dicionário-base não cobre.
 
-## Rule Categories (Paraphrased)
+## Categorias de regras (parafraseadas)
 
-**Word choice**
-- Use approved words only in their approved meaning and part of speech.
-- Each word maps to exactly one meaning — don't rely on context to disambiguate a word that has several dictionary senses.
-- Prefer the plainer, shorter, more common word over a formal or rare synonym.
-- Use an approved verb for an action, not a noun derived from that verb (Rule 3.7).
-- Do not make phrasal verbs by putting a verb and a preposition together (Rule 9.3). Their meaning is not predictable from the parts, and non-native readers and translation systems both mishandle them.
+**Escolha de palavras**
+- Use palavras aprovadas somente no significado e na classe gramatical aprovados.
+- Cada palavra corresponde a exatamente um significado — não dependa do contexto para desambiguar uma palavra com vários sentidos no dicionário.
+- Prefira a palavra mais simples, curta e comum a um sinônimo formal ou raro.
+- Use um verbo aprovado para uma ação, não um substantivo derivado desse verbo (regra 3.7).
+- Não crie phrasal verbs juntando um verbo e uma preposição (regra 9.3). O significado deles não é previsível a partir das partes, e tanto leitores não nativos quanto sistemas de tradução os processam mal.
 
-**Verb forms**
-- Permitted forms: infinitive, imperative, simple present, simple past, simple future, and past participle used only as an adjective.
-- No present perfect, past perfect, or other compound/auxiliary constructions. "We have received" is not allowed. "We received" is allowed.
-- "-ing" forms are permitted only as a technical noun or as part of a technical noun, not as a verb form.
+**Formas verbais**
+- Formas permitidas: infinitivo, imperativo, presente simples, passado simples, futuro simples e particípio passado usado somente como adjetivo.
+- Sem present perfect, past perfect nem outras construções compostas ou auxiliares. "We have received" não é permitido. "We received" é permitido.
+- Formas em "-ing" são permitidas somente como substantivo técnico, ou como parte de um substantivo técnico, não como forma verbal.
 
-**Voice**
-- Active voice is required for procedures and instructions.
-- Passive voice is allowed only in descriptive text, and only when the actor performing the action is genuinely unknown or irrelevant to the reader.
+**Voz**
+- A voz ativa é obrigatória em procedimentos e instruções.
+- A voz passiva só é permitida em texto descritivo, e somente quando o agente que realiza a ação é realmente desconhecido ou irrelevante para o leitor.
 
-**Sentence structure**
-- One instruction per sentence.
-- Maximum ~20 words per sentence for procedures and instructions. Maximum ~25 words for descriptive text.
-- Do not omit sentence parts (verb, subject, article) just to shorten the sentence — the standard explicitly warns that this creates ambiguity rather than clarity.
-- Noun clusters (strings of nouns stacked as a modifier) are capped at 3 words.
-- Semicolons are not permitted at all (Rule 8.1): "You can use all standard English punctuation marks but not the semicolon (;)." Write separate sentences instead. Every other standard mark, including the em dash, remains permitted.
+**Estrutura de frases**
+- Uma instrução por frase.
+- No máximo cerca de 20 palavras por frase em procedimentos e instruções. No máximo cerca de 25 palavras em texto descritivo.
+- Não omita partes da frase (verbo, sujeito, artigo) só para encurtá-la — o padrão alerta explicitamente que isso cria ambiguidade em vez de clareza.
+- Pilhas de substantivos (sequências de substantivos empilhados como modificador) são limitadas a 3 palavras.
+- Ponto e vírgula não é permitido de forma alguma (regra 8.1). Em tradução livre, o padrão diz: pode-se usar todas as marcas de pontuação padrão do inglês, menos o ponto e vírgula. Citação original: "You can use all standard English punctuation marks but not the semicolon (;)." Escreva frases separadas. Todas as outras marcas padrão, inclusive o travessão, continuam permitidas.
 
-**Paragraph and document structure**
-- One topic per paragraph.
-- Maximum ~6 sentences per paragraph.
-- Use vertical (numbered or bulleted) lists for sequences, conditions, or complex enumerations instead of burying them in prose.
+**Parágrafos e estrutura de documento**
+- Um tema por parágrafo.
+- No máximo cerca de 6 frases por parágrafo.
+- Use listas verticais (numeradas ou com marcadores) para sequências, condições ou enumerações complexas, em vez de enterrá-las na prosa.
 
-**Safety instructions**
-- Safety-critical instructions must open with a clear command or condition, not be buried mid-sentence.
+**Instruções de segurança**
+- Instruções críticas de segurança devem começar com um comando ou uma condição claros, e não ficar enterradas no meio de uma frase.
 
-## Why This Skill Repurposes STE for Agent Output
+## Por que esta skill reaproveita o STE para a saída de agentes
 
-STE was designed to eliminate ambiguity for a reader who cannot ask a follow-up question — a technician on a tarmac, working from a manual, with no author to call. An AI agent parsing another agent's output, a tool description, or a system message is in the same position: no back-channel to resolve "does this passive-voice sentence mean the caller does X, or the callee does X?" The same rule set that protects an airline mechanic from a misread torque spec protects a downstream agent from a misread instruction.
+O STE foi criado para eliminar a ambiguidade de um leitor que não pode fazer uma pergunta de acompanhamento — um técnico no pátio, trabalhando a partir de um manual, sem autor disponível para consultar. Um agente de IA que interpreta a saída de outro agente, a descrição de uma ferramenta ou uma mensagem de sistema está na mesma situação: não há canal de volta para resolver "esta frase na voz passiva significa que o chamador faz X, ou que o chamado faz X?". O mesmo conjunto de regras que protege um mecânico de aviação de uma especificação de torque mal interpretada protege um agente downstream de uma instrução mal interpretada.
 
-## Sources
+## Fontes
 
-- [ASD-STE100 official site](https://www.asd-ste100.org/)
-- [ASD-STE100 — About STE](https://www.asd-ste100.org/about_STE.html)
+- [Site oficial do ASD-STE100](https://www.asd-ste100.org/)
+- [ASD-STE100 — Sobre o STE](https://www.asd-ste100.org/about_STE.html)
 - [ASD Europe — Simplified Technical English](https://www.asd-europe.org/standards-specifications/simplified-technical-english/)
-- [Simplified Technical English — Wikipedia](https://en.wikipedia.org/wiki/Simplified_Technical_English)
+- [Simplified Technical English — Wikipédia](https://en.wikipedia.org/wiki/Simplified_Technical_English)
 - [TechScribe — ASD-STE100 Simplified Technical English](https://www.techscribe.co.uk/techw/asd-simplified-technical-english.htm)
 - [SKYbrary — Simplified Technical English (STE)](https://skybrary.aero/articles/simplified-technical-english-ste)

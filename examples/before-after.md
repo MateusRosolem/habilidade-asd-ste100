@@ -1,94 +1,94 @@
-# Before / After Examples
+# Exemplos de antes e depois
 
-## Part 1 — Rule illustrations
+## Parte 1 — Ilustrações de regras
 
-These illustrate real ASD-STE100 rules, drawn from public secondary sources (see `references/writing-rules.md`). They are paraphrased illustrations of the rule, not quotes from the standard itself.
+Estas ilustrações mostram regras reais do ASD-STE100, extraídas de fontes secundárias públicas (veja `references/writing-rules.md`). São exemplos parafraseados da regra, não citações do próprio padrão.
 
-| Rule | Before | After | Why |
+| Regra | Antes | Depois | Por quê |
 |---|---|---|---|
-| One meaning per word | "Verify the system." / "Check the connections." / "Confirm receipt." | "Make sure the system is correct." / "Make sure the connections are correct." / "Make sure that the receipt arrived." | Three near-synonyms force the reader to guess whether they mean the same action. |
-| One part of speech per word | "Oil the valve." | "Apply oil to the valve." | If "oil" is approved only as a noun, using it as a verb breaks the one-word-one-role guarantee. |
-| Precise verb meaning | "Follow the safety instructions." | "Obey the safety instructions." | "Follow" can mean "come after" or "obey" — STE picks the unambiguous one. |
-| Simple tense only | "We have received the technical reports from HQ." | "We received the technical reports from HQ." | Present perfect adds a second parse ("received, and still relevant now?") that simple past avoids. |
-| Verb, not noun | "Perform an inspection of the filter." | "Inspect the filter." | The noun form hides the action and adds a filler verb that carries no meaning. |
-| No phrasal verbs | "Take off the access panel." | "Remove the access panel." | "Take off" also means "depart" and "deduct" — the two words together do not predict the meaning. |
+| Um significado por palavra | "Verify the system." / "Check the connections." / "Confirm receipt." | "Make sure the system is correct." / "Make sure the connections are correct." / "Make sure that the receipt arrived." | Três quase-sinônimos obrigam o leitor a adivinhar se significam a mesma ação. |
+| Uma classe gramatical por palavra | "Oil the valve." | "Apply oil to the valve." | Se "oil" é aprovado apenas como substantivo, usá-lo como verbo quebra a garantia de uma palavra, um papel. |
+| Significado preciso do verbo | "Follow the safety instructions." | "Obey the safety instructions." | "Follow" pode significar "vir depois" ou "obedecer" — o STE escolhe o significado inequívoco. |
+| Apenas tempo simples | "We have received the technical reports from HQ." | "We received the technical reports from HQ." | O present perfect acrescenta uma segunda leitura ("received, e isso ainda é relevante agora?") que o passado simples evita. |
+| Verbo, não substantivo | "Perform an inspection of the filter." | "Inspect the filter." | A forma nominal esconde a ação e acrescenta um verbo de apoio que não carrega significado. |
+| Sem phrasal verbs | "Take off the access panel." | "Remove the access panel." | "Take off" também significa "decolar" e "deduzir" — as duas palavras juntas não preveem o significado. |
 
-## Part 2 — Applied to Agent Output
+## Parte 2 — Aplicado à saída de agentes
 
-These are original examples built for this skill's actual use case: rewriting AI agent output so another agent, a translation layer, or a non-native reader can parse it without ambiguity. They are illustrations, not quotes from any real system.
+Estes são exemplos originais construídos para o caso de uso real desta skill: reescrever a saída de agentes de IA para que outro agente, uma camada de tradução ou um leitor não nativo possa interpretá-la sem ambiguidade. São ilustrações, não citações de nenhum sistema real.
 
-Word counts below are whitespace-separated tokens (`text.split()`), punctuation not counted separately. A different tokenizer will produce a different number.
+As contagens de palavras abaixo são tokens separados por espaço em branco (`text.split()`), sem contar a pontuação separadamente. Um tokenizador diferente produzirá um número diferente.
 
-### Example A — Tool description
+### Exemplo A — Descrição de ferramenta
 
-**Before:**
+**Antes:**
 > This tool will attempt to synchronize state across the various backends that have been configured, and if a conflict is detected it may resolve it automatically depending on the strategy that has been set, or otherwise it will surface the conflict for manual review.
 
-**Violations flagged:**
-- Two instructions in one sentence (sync + resolve/surface).
-- Present perfect in the relative clauses ("have been configured", "has been set").
-- 44 words, far over the 25-word descriptive cap.
+**Violações identificadas:**
+- Duas instruções em uma frase (sincronizar + resolver/sinalizar).
+- Present perfect nas orações relativas ("have been configured", "has been set").
+- 44 palavras, muito acima do limite de 25 palavras para descrições.
 
-Note what is *not* flagged: "will attempt to" and "may resolve". Those are hedges, not violations. The tool is not promised to succeed, and the rewrite must not promise it either.
+Observe o que *não* foi sinalizado: "will attempt to" e "may resolve". São ressalvas, não violações. A ferramenta não tem garantia de sucesso, e a reescrita também não pode prometer isso.
 
-**After:**
+**Depois:**
 > The tool tries to synchronize state across the configured backends. If it finds a conflict, it reads the configured strategy. If the strategy allows automatic resolution, the tool may resolve the conflict without a user. If the tool does not resolve the conflict, it reports the conflict for manual review.
 
-The last sentence branches on whether the conflict was resolved, not on what the strategy allows. That is what "or otherwise" meant in the original: the fallback covers a permitted resolution that still did not happen.
+A última frase se ramifica conforme o conflito foi resolvido, e não conforme o que a estratégia permite. Isso é o que "or otherwise" significava no original: a alternativa cobre uma resolução permitida que, ainda assim, não aconteceu.
 
-### Example B — Error message
+### Exemplo B — Mensagem de erro
 
-**Before:**
+**Antes:**
 > An error may have occurred while processing your request due to a possible mismatch in the expected data format, which could be caused by an outdated client version.
 
-**Violations flagged:**
-- One sentence carrying three separate claims (an error occurred, a format mismatch, a client version).
-- 28 words, over the descriptive cap.
+**Violações identificadas:**
+- Uma frase carregando três afirmações separadas (ocorreu um erro, uma incompatibilidade de formato, uma versão de cliente).
+- 28 palavras, acima do limite para descrições.
 
-Not flagged: "may have occurred" and "could be caused by". The message is written by a system that does not know what went wrong. Both hedges are accurate reporting of that ignorance.
+Não sinalizados: "may have occurred" e "could be caused by". A mensagem é escrita por um sistema que não sabe o que deu errado. Ambas as ressalvas são um relato preciso dessa ignorância.
 
-**After:**
+**Depois:**
 > Your request may have failed. The cause may be a data format that does not match what the server expects. An outdated client can cause this mismatch. Check your client version.
 
-**This example is the reason the modality rule exists.** An earlier version of this file rewrote the first sentence as "The request failed", and the third as "an outdated client **is the most common cause**". Both read better. Both are wrong: the first asserts a failure the system only suspects, and the second invents a frequency claim that appears nowhere in the input. A rewrite that supplies a cause, a frequency, or a mechanism has stopped being a rewrite.
+**Este exemplo é a razão de existir da regra de modalidade.** Uma versão anterior deste arquivo reescreveu a primeira frase como "The request failed", e a terceira como "an outdated client **is the most common cause**". Ambas leem melhor. Ambas estão erradas: a primeira afirma uma falha que o sistema apenas suspeita, e a segunda inventa uma afirmação de frequência que não aparece na entrada. Uma reescrita que fornece uma causa, uma frequência ou um mecanismo deixou de ser uma reescrita.
 
-Note also that "may have failed" keeps a compound verb form that the simple-tense rule would otherwise remove. **When the tense rule and the modality rule conflict, modality wins** — dropping the auxiliary here would delete the uncertainty along with the tense.
+Observe também que "may have failed" mantém uma forma verbal composta que a regra de tempo simples removeria de outra forma. **Quando a regra de tempo e a regra de modalidade entram em conflito, a modalidade vence** — eliminar o auxiliar aqui apagaria a incerteza junto com o tempo verbal.
 
-### Example C — Inter-agent instruction
+### Exemplo C — Instrução entre agentes
 
-**Before:**
+**Antes:**
 > Once the upstream job has completed and assuming no errors were raised, the downstream agent should proceed to consume the output artifact, though it is worth noting that partial artifacts are sometimes produced under timeout conditions.
 
-**Violations flagged:**
-- Present perfect ("has completed") and subordinate-clause stacking ("assuming...", "though it is worth noting...").
-- One sentence, three separate facts (completion condition, next action, edge-case warning).
-- 36 words, over the 20-word instruction cap.
+**Violações identificadas:**
+- Present perfect ("has completed") e encadeamento de orações subordinadas ("assuming...", "though it is worth noting...").
+- Uma frase, três fatos separados (condição de conclusão, próxima ação, alerta sobre um caso de borda).
+- 36 palavras, acima do limite de 20 palavras para instruções.
 
-**After:**
+**Depois:**
 > Wait for the upstream job to finish with no errors. Then read the output artifact. Warning: a timeout can produce a partial artifact. Check that the artifact is complete before you use it.
 
-Two deliberate calls worth stating rather than hiding:
-- "should proceed to consume" became the imperative "read". STE permits this for instructions, where a recommendation addressed to the executing agent is a command. Do not make the same move in descriptive text.
-- The final sentence is **new**. The original warned about partial artifacts without saying what to do about it. Adding the check makes the warning actionable, but it is added content, so it is called out here rather than passed off as a rewrite. If the source's silence was deliberate, drop the sentence.
+Duas decisões deliberadas que vale declarar em vez de esconder:
+- "should proceed to consume" virou o imperativo "read". O STE permite isso em instruções, em que uma recomendação dirigida ao agente executor é um comando. Não faça o mesmo movimento em texto descritivo.
+- A última frase é **nova**. O original alertava sobre artefatos parciais sem dizer o que fazer a respeito. Acrescentar a verificação torna o alerta acionável, mas é conteúdo acrescentado, então está sinalizado aqui em vez de ser apresentado como reescrita. Se o silêncio da fonte foi deliberado, apague a frase.
 
-### Example D — README prose (STE-flavored mode)
+### Exemplo D — Prosa de README (modo STE-flavored)
 
-**Before:**
+**Antes:**
 > Our caching layer is designed to slot seamlessly into your existing stack with minimal friction and no vendor lock-in; it leverages semantic similarity to dramatically reduce the cache misses that traditionally plague LLM workloads.
 
-**Violations flagged:**
-- Marketing adjectives and claims without measurement ("seamlessly", "minimal friction", "dramatically").
-- Semicolon joining two separate ideas.
-- Nominalization and soft phrasing ("is designed to slot into", "leverages").
-- 34 words, over the 25-word descriptive cap.
+**Violações identificadas:**
+- Adjetivos de marketing e afirmações sem medição ("seamlessly", "minimal friction", "dramatically").
+- Ponto e vírgula unindo duas ideias separadas.
+- Nominalização e linguagem vaga ("is designed to slot into", "leverages").
+- 34 palavras, acima do limite de 25 palavras para descrições.
 
-**After:**
+**Depois:**
 > We designed our cache layer to fit into your current stack without vendor lock-in. It uses semantic similarity to reduce cache misses, a long-standing problem for LLM workloads.
 
-Flavored mode did not force one fixed term per concept. It still cut the marketing adjectives, the semicolon, and the length. It kept "designed to", because the input states a design goal, not a result.
+O modo STE-flavored não impôs um termo fixo por conceito. Ainda assim, cortou os adjetivos de marketing, o ponto e vírgula e o comprimento. Manteve "designed to", porque a entrada declara uma meta de projeto, não um resultado.
 
-An earlier version of this file added two facts. It said that a normal cache matches requests by exact text. It also said that this cache stores no data outside your stack. The input states neither fact. A rewrite that adds a fact is no longer a rewrite.
+Uma versão anterior deste arquivo acrescentou dois fatos. Dizia que um cache normal casa requisições pelo texto exato. Também dizia que este cache não armazena dados fora da sua stack. A entrada não afirma nenhum dos dois. Uma reescrita que acrescenta um fato deixa de ser uma reescrita.
 
-## How to Read These Examples
+## Como ler estes exemplos
 
-Part 1 shows the actual rules this skill is built on. Part 2 shows the transfer: the same discipline — one meaning per word, active voice, simple tense, one instruction per sentence, explicit conditions instead of buried subordinate clauses — makes machine-to-machine and cross-language text safer to parse, not just aircraft manuals.
+A Parte 1 mostra as regras reais em que esta skill se baseia. A Parte 2 mostra a transposição: a mesma disciplina — um significado por palavra, voz ativa, tempo simples, uma instrução por frase, condições explícitas em vez de orações subordinadas enterradas — torna o texto de máquina para máquina e entre idiomas mais seguro de interpretar, não apenas manuais de aeronaves.

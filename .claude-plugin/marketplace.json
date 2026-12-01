@@ -1,6 +1,6 @@
 {
   "name": "asd-ste100-skill",
-  "description": "The asd-ste100 skill as a Claude Code plugin",
+  "description": "A skill asd-ste100 como um plugin do Claude Code",
   "owner": { "name": "danyuchn" },
   "plugins": [
     {

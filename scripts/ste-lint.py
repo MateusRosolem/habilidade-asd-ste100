@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Deterministic linter for the structural STE rules in SKILL.md.
+"""Linter determinístico das regras estruturais do STE descritas em SKILL.md.
 
-Checks only rules verifiable without ASD's dictionary. Deliberately never
-flags hedges or modality (may/might/could): the skill treats confidence as
-content, and a linter that pressures hedges out would rewrite claims.
+Verifica apenas regras que podem ser checadas sem o dicionário da ASD. Propositalmente nunca
+sinaliza ressalvas ou modalidade (may/might/could): a skill trata o grau de certeza
+como conteúdo, e um linter que pressionasse as ressalvas para fora reescreveria afirmações.
 
-Usage:
+Uso:
     ste-lint.py FILE [FILE ...]
     echo "text" | ste-lint.py [--json]
-    ste-lint.py --baseline 5 FILE      # pass unless hard violations exceed 5
+    ste-lint.py --baseline 5 FILE      # passa, a menos que as violações rígidas excedam 5
     ste-lint.py --disable passive-voice,present-perfect FILE
     ste-lint.py --selftest
 
-Exit 1 when hard ("advisory-free") violations exceed the baseline (default 0).
-Advisory findings (passive voice, compound tenses) never fail the run.
-Exit 2 on a usage error (unknown flag, bad value, unknown rule, unreadable file).
+Sai com código 1 quando as violações rígidas ("advisory-free") excedem a linha de base (padrão 0).
+Achados consultivos (voz passiva, tempos compostos) nunca fazem a execução falhar.
+Sai com código 2 em caso de erro de uso (opção desconhecida, valor inválido, regra desconhecida, arquivo ilegível).
 """
 import argparse
 import bisect
@@ -28,15 +28,15 @@ import sys
 import tempfile
 import unicodedata
 
-# ponytail: regex heuristics, not a parser. No noun-cluster rule — needs POS
-# tagging to avoid constant false positives; add spaCy-backed rule if ever needed.
-# No ellipsis rule by owner's choice: technical writing sometimes earns one.
-# Irregular past participles used by the present-perfect heuristic.
+# ponytail: heurísticas com regex, não um parser. Sem regra de cluster de substantivos — exigiria POS
+# tagging para evitar falsos positivos constantes; adicione uma regra baseada em spaCy se um dia for preciso.
+# Sem regra de elipse, por escolha do dono: textos técnicos às vezes precisam dela.
+# Particípios irregulares usados pela heurística de present perfect.
 IRREGULAR_PARTICIPLES = "given|taken|made|done|found|seen|known|shown|written|built|sent|set|run|read|kept|held|left|put|cut|hit|let|shut|split|spread|begun|become|come|gone|got|gotten|lost|met|paid|said|sold|told|thought|brought|bought|caught|taught|won|worn|torn|born|drawn|grown|thrown|flown|driven|risen|chosen|broken|spoken|frozen|hidden|ridden|forgotten|fallen|eaten|beaten|understood|stood|struck|stuck|swung|hung|led|fed|bled|fled|sped|bound|wound|dug|spun|slid|bit|lit|quit"
 
-# Preserve the original passive heuristic; perfects also include intransitive verbs.
+# Preserva a heurística original de voz passiva; os perfeitos também incluem verbos intransitivos.
 PASSIVE_PARTICIPLES = "given|taken|made|done|found|seen|known|shown|written|built|sent|set|run|read|kept|held|left|put"
-# Up to two words may stand between the modal and "have": "may not",
+# Até duas palavras podem ficar entre o modal e "have": "may not",
 # "might already", "could not possibly", "may very well".
 MODAL_PERFECT_PREFIX = re.compile(
     r"\b(?:(?:may|might|could|should|would|must|can|will|shall)(?:n['’]t)?"
@@ -48,28 +48,28 @@ MODAL_PERFECT_PREFIX = re.compile(
 RULES = [
     ("semicolon", "advisory-free",
      re.compile(r";"),
-     "STE bans the semicolon (Rule 8.1). Split into separate sentences."),
+     "O STE proíbe o ponto e vírgula (regra 8.1). Divida em frases separadas."),
     ("phrasal-verb", "advisory-free",
      re.compile(r"\b(spin(?:ning|s)? up|spun up|reach(?:ing|es|ed)? out|div(?:e|es|ing|ed) into|dove into|kick(?:ing|s|ed)? off|circl(?:e|es|ing|ed) back|touch(?:ing|es|ed)? base)\b", re.I),
-     "Soft phrasal verb. Use the single plain verb (start, contact, read, begin)."),
+     "Phrasal verb leve. Use o verbo simples único (start, contact, read, begin)."),
     ("marketing-adjective", "advisory-free",
      re.compile(r"\b(seamless(?:ly)?|robust(?:ly)?|cutting-edge|effortless(?:ly)?|blazing[- ]fast|world-class|state-of-the-art|game-chang(?:ing|er))\b", re.I),
-     "Marketing adjective. Delete, or replace with the measurement that earns the claim."),
+     "Adjetivo de marketing. Apague-o ou substitua-o pela medida que comprova a afirmação."),
     ("nominalization", "advisory-free",
      re.compile(r"\b(perform|performs|performed|conduct|conducts|conducted|carry out|carries out|carried out)\s+(?:a|an|the)\s+\w+(?:tion|sion|ment|ance|ence|ysis)\b", re.I),
-     "Action frozen into a noun. Use the verb (analyze, not perform an analysis of)."),
+     "Ação congelada em substantivo. Use o verbo (analyze, e não perform an analysis of)."),
     ("passive-voice", "advisory",
      re.compile(r"\b(is|are|was|were|been|being)\s+(\w+ed|" + PASSIVE_PARTICIPLES + r")\b(?!\s+(?:to|for|by)\s+\w+ing)", re.I),
-     "Possible passive voice. Name the actor and use an active verb, unless the actor is unknown or irrelevant."),
+     "Possível voz passiva. Nomeie o agente e use um verbo na voz ativa, a menos que o agente seja desconhecido ou irrelevante."),
     ("present-perfect", "advisory",
-     # modal + perfect infinitive ("may have failed") is a protected hedge, not present perfect
+     # modal + infinitivo perfeito ("may have failed") é uma ressalva protegida, não present perfect
      re.compile(r"(?<!\bmay )(?<!\bmight )(?<!\bcould )(?<!\bshould )(?<!\bwould )(?<!\bmust )\b(has|have|had)\s+(?:been\s+)?(?:\w+(?:ed|en)|" + IRREGULAR_PARTICIPLES + r")\b", re.I),
-     "Compound tense. Use simple past/present unless current relevance is the point (then keep and flag)."),
+     "Tempo composto. Use passado ou presente simples, a menos que a relevância atual seja o ponto (nesse caso, mantenha e sinalize)."),
 ]
 
-# One word, one meaning: groups of verbs commonly rotated for the same action.
-# Only pairs where the members are genuinely interchangeable — error/fault/failure
-# are distinct concepts and stay out.
+# Uma palavra, um sentido: grupos de verbos que costumam ser alternados para a mesma ação.
+# Apenas pares cujos membros são realmente intercambiáveis — error/fault/failure
+# são conceitos distintos e ficam de fora.
 SYNONYM_GROUPS = [
     ("check", "verify", "confirm", "validate"),
     ("delete", "remove", "erase"),
@@ -83,59 +83,59 @@ SYNONYM_GROUPS = [
     ("change", "modify", "alter"),
 ]
 
-MAX_WORDS = 25  # descriptions cap; instructions cap is 20 but undetectable without context
+MAX_WORDS = 25  # limite para descrições; o limite para instruções é 20, mas não dá para detectar sem contexto
 
 CODE_FENCE = re.compile(r"^(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"`[^`]*`")
-# A bare file name is code, not a verb: "verify-geometry.py" names no action.
-# The lookbehind starts a match only at the start of a token.
+# Um nome de arquivo solto é código, não um verbo: "verify-geometry.py" não nomeia ação.
+# O lookbehind só inicia uma correspondência no início de um token.
 FILE_NAME = re.compile(
     r"(?<![\w./\\:-])[\w./\\:-]*[\w-]\.(?i:py|md|ps1|sh|json|ya?ml|txt|html?|js|css|R|qmd|docx|pptx|xlsx|pdf|png|svg|csv)\b"
 )
 BACKTICK_RUN = re.compile(r"`+")
-# A list item start at any indent, to find the content indent of its item.
+# Início de item de lista com qualquer recuo, para encontrar o recuo de conteúdo do item.
 LIST_ITEM_INDENT = re.compile(r"^( *)([-*+]|[0-9]{1,9}[.)])( +|$)")
-# Markup that is not prose: character references (&nbsp; &#39; &#x2192;) and
-# autolinks (<https://...>). Inline link destinations ("](url") are found by
-# _link_destination_end. A reference is markup only when GitHub reads it as one.
+# Marcação que não é prosa: referências de caractere (&nbsp; &#39; &#x2192;) e
+# autolinks (<https://...>). Destinos de link inline ("](url") são encontrados por
+# _link_destination_end. Uma referência só é marcação quando o GitHub a lê como tal.
 CHAR_REF = re.compile(r"&(?:([A-Za-z][A-Za-z0-9]{1,31})|#([0-9]{1,7})|#[xX]([0-9A-Fa-f]{1,6}));")
 LINK_OPEN = re.compile(r"\]\(")
 BRACKET = re.compile(r"[\[\]]")
-# A list item or a fence that can interrupt a paragraph: a bullet or "1." with text.
+# Item de lista ou cerca que pode interromper um parágrafo: marcador de lista ou "1." com texto.
 PARAGRAPH_INTERRUPT = re.compile(r" {0,3}(?:[-+*][ \t]+\S|1[.)][ \t]+\S|`{3,}|~{3,})")
 AUTOLINK = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]*>")
 EMAIL_AUTOLINK = re.compile(r"<[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
                             r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*>")
-# A GFM extended autolink (www.example.com, https://example.com) ends before
-# white space or "<".
+# Um autolink estendido do GFM (www.example.com, https://example.com) termina antes de
+# espaço em branco ou "<".
 GFM_LINK_STOP = re.compile(r"[ \t\r\n<]")
-# An inline HTML open or closing tag on one line (CommonMark 6.6).
+# Uma tag HTML inline de abertura ou fechamento em uma linha (CommonMark 6.6).
 INLINE_TAG = re.compile(
     r"<(?:(?P<name>[A-Za-z][A-Za-z0-9-]*)(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*"
     r"(?:[ \t]*=[ \t]*(?:[^\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*[ \t]*/?"
     r"|/[A-Za-z][A-Za-z0-9-]*[ \t]*)>"
 )
-# Other inline HTML (CommonMark 6.6): a comment, a processing instruction, a
-# declaration, a CDATA section. Each pair is (opener, closer).
+# Outro HTML inline (CommonMark 6.6): um comentário, uma instrução de processamento, uma
+# declaração, uma seção CDATA. Cada par é (abridor, fechador).
 INLINE_HTML_OTHER = ((re.compile(r"<!--"), "-->"), (re.compile(r"<\?"), "?>"),
                      (re.compile(r"<![A-Za-z]"), ">"), (re.compile(r"<!\[CDATA\["), "]]>"))
-# The start of an open tag that goes on after the end of its line: GitHub lets
-# the white space between the parts of a tag hold a line break. A closing tag
-# holds no "*" or "_", so where it ends does not change the emphasis.
+# O início de uma tag de abertura que continua após o fim da linha: o GitHub permite
+# que o espaço em branco entre as partes de uma tag contenha uma quebra de linha. Uma tag de fechamento
+# não contém "*" ou "_", então onde ela termina não muda a ênfase.
 WRAPPED_TAG = re.compile(
     r"<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*"
     r"(?:[ \t]*=[ \t]*(?:[^\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*"
     r"(?:[ \t]+(?:[A-Za-z_:][A-Za-z0-9_.:-]*[ \t]*(?:=[ \t]*(?:[^\s\"'=<>`]+|'[^']*|\"[^\"]*)?)?)?)?$"
 )
 HTML_ITEM_START = re.compile(r"<[A-Za-z!?]")
-# GitHub shows these tags as text (GFM 6.11, the tagfilter extension).
+# O GitHub mostra essas tags como texto (GFM 6.11, a extensão tagfilter).
 FILTERED_TAGS = {"title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "script", "plaintext"}
 ATTRIBUTE_VALUE = re.compile(r"=[ \t]*(?:\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+)")
-# CommonMark 6.3 lets an implementation limit the nesting of parentheses in a
-# link destination. The limit keeps the scan of a long line linear.
+# CommonMark 6.3 permite que uma implementação limite o aninhamento de parênteses em um
+# destino de link. O limite mantém a varredura de uma linha longa linear.
 MAX_LINK_PARENS = 32
 ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
-# The white space next to an emphasis run, as GitHub's parser (cmark-gfm) reads it.
+# O espaço em branco ao lado de uma sequência de ênfase, como o parser do GitHub (cmark-gfm) o lê.
 UNICODE_SPACE = frozenset("\t\n\f\r \xa0           "
                           "   　")
 LIST_ITEM_START = re.compile(
@@ -143,18 +143,18 @@ LIST_ITEM_START = re.compile(
 )
 CONJUNCTION_END = re.compile(r"\b(?:and|or)\s*$", re.I)
 TABLE_SEPARATOR_CELL = re.compile(r"^:?-+:?$")
-# Headings, thematic breaks, front-matter delimiters, and HTML lines stand alone.
+# Cabeçalhos, quebras temáticas, delimitadores de front matter e linhas HTML ficam isolados.
 STANDALONE_LINE = re.compile(r"^ {0,3}(?:#|<|(?:[-*_=] *){3,}$)")
 BLOCKQUOTE_PREFIX = re.compile(r"^ {0,3}(?:> ?)+")
-# A GitHub alert marker, alone on the first line of a quote: "> [!NOTE]".
+# Um marcador de alerta do GitHub, sozinho na primeira linha de uma citação: "> [!NOTE]".
 GITHUB_ALERT = re.compile(r"\[!(?:note|tip|important|warning|caution)\]", re.I)
-# MkDocs admonition title lines. Four spaces allow a title inside a list item.
-# Only ??? admonitions support the collapsible "+" marker.
+# Linhas de título de admonition do MkDocs. Quatro espaços permitem um título dentro de um item de lista.
+# Somente admonitions ??? suportam o marcador "+" de recolhimento.
 ADMONITION_TITLE = re.compile(
     r'^ {0,4}(?:!!!|\?\?\?\+?)[ \t]*[\w-]+'
     r'(?:[ \t]+[\w-]+)*(?:[ \t]+".*")?[ \t]*$'
 )
-# Track ordinary block containers, not inline or void tags such as span or hr.
+# Rastreia contêineres de bloco comuns, não tags inline ou vazias como span ou hr.
 HTML_BLOCK_TAG = re.compile(
     r"<(/?)(address|article|aside|blockquote|body|caption|center|dd|details|"
     r"dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|"
@@ -162,26 +162,26 @@ HTML_BLOCK_TAG = re.compile(
     r"optgroup|option|p|pre|script|search|section|style|summary|table|"
     r"tbody|td|textarea|tfoot|th|thead|title|tr|ul)(?=[\s/>])[^>]*>", re.I,
 )
-# The indent and the list markers before the text of a line, after its quote prefix.
+# O recuo e os marcadores de lista antes do texto de uma linha, após seu prefixo de citação.
 ITEM_PREFIX = re.compile(r"[ \t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)*")
-# Any list marker at any depth starts a new prose block.
+# Qualquer marcador de lista, em qualquer profundidade, inicia um novo bloco de prosa.
 ANY_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|[0-9]+[.)])(?:\s|$)")
-# A letter or a digit: a token without one is punctuation, not a word.
+# Uma letra ou um dígito: um token sem nenhum dos dois é pontuação, não uma palavra.
 WORD_CHAR = re.compile(r"[^\W_]")
-# A token that ends in terminal punctuation, optionally followed by closing
-# quotes, brackets, or Markdown emphasis markers ("**Lead.**").
+# Um token que termina em pontuação final, opcionalmente seguida de
+# aspas, colchetes ou marcadores de ênfase Markdown ("**Lead.**").
 SENTENCE_END = re.compile(r"[.!?][\"'”’)\]*_]*$")
-# A run of emphasis markers (CommonMark 6.2). A "*" or "_" after the stop ends
-# a sentence only when emphasis uses it: "**Lead.**" does, "file.*" does not.
+# Uma sequência de marcadores de ênfase (CommonMark 6.2). Um "*" ou "_" depois da parada encerra
+# uma frase somente quando a ênfase o usa: "**Lead.**" usa, "file.*" não usa.
 DELIMITER_RUN = re.compile(r"\*+|_+")
-# The runs that _emphasis_runs reads: emphasis runs and the strikethrough runs
-# of GFM. GitHub's parser reads at most 100 "~" as one run.
+# As sequências que _emphasis_runs lê: sequências de ênfase e as sequências de tachado
+# do GFM. O parser do GitHub lê no máximo 100 "~" como uma única sequência.
 EMPHASIS_RUN = re.compile(r"\*+|_+|~{1,100}")
 OPENERS = "\"'“‘([*_"
-# Abbreviations whose period never ends a sentence.
+# Abreviações cujo ponto nunca encerra uma frase.
 ABBREVIATIONS = {"vs.", "cf.", "approx.", "mr.", "mrs.", "ms.", "dr.", "fig.", "no."}
-# Dotted initialisms such as "e.g." and "U.S." end a sentence only when the
-# next word starts with a capital letter.
+# Siglas com pontos, como "e.g." e "U.S.", encerram uma frase somente quando a
+# palavra seguinte começa com letra maiúscula.
 DOTTED_ABBREVIATION = re.compile(r"(?:[a-z]\.){2,}", re.I)
 
 
@@ -190,27 +190,27 @@ def _word_re(base):
 
 
 def _count_words(text):
-    """Count whitespace-separated tokens that contain a letter or a digit.
+    """Conta os tokens separados por espaços em branco que contêm uma letra ou um dígito.
 
-    Bare punctuation is not a word: a comma left behind by a masked code
-    span, or a spaced em dash, does not make a sentence longer.
+    Pontuação solta não é palavra: uma vírgula deixada por um trecho de código mascarado,
+    ou um travessão com espaços, não torna uma frase mais longa.
     """
     return sum(1 for token in text.split() if WORD_CHAR.search(token))
 
 
 def _mask_inline_code(text):
-    """Blank code spans with equal-length spaces so columns stay true."""
+    """Apaga trechos de código com espaços do mesmo comprimento, para que as colunas continuem corretas."""
     return INLINE_CODE.sub(lambda match: " " * len(match.group(0)), text)
 
 
 def _list_item(rest, list_indent, in_paragraph):
-    """Return the match of the list item that starts REST, or None (CommonMark 5.2).
+    """Retorna a correspondência do item de lista que começa em REST, ou None (CommonMark 5.2).
 
-    REST is a line after its quote prefix. A thematic break such as "* * *" is no
-    item. IN_PARAGRAPH: the line would otherwise continue a paragraph in the same
-    quote. Then an item to the left of LIST_INDENT is the next item of the open
-    list, and a new list starts only with a bullet or "1" and some text, and not
-    as indented code.
+    REST é uma linha após seu prefixo de citação. Uma quebra temática como "* * *" não é
+    um item. IN_PARAGRAPH: a linha, de outro modo, continuaria um parágrafo na mesma
+    citação. Nesse caso, um item à esquerda de LIST_INDENT é o próximo item da lista
+    aberta, e uma nova lista só começa com um marcador ou "1" seguido de algum texto, e não
+    como código indentado.
     """
     if NO_PARAGRAPH.match(rest):
         return None
@@ -225,13 +225,13 @@ def _list_item(rest, list_indent, in_paragraph):
 
 
 def _breaks_paragraph(depth, line, list_indent):
-    """True when LINE ends a paragraph at quote DEPTH, as the main loop ends it.
+    """Verdadeiro quando LINE encerra um parágrafo no nível de citação DEPTH, como o laço principal o encerra.
 
-    These lines end it (CommonMark 4-5): a blank or quote-only line, a deeper quote,
-    a heading, a thematic break, a setext underline in the open item, a fence that is
-    no indented code, an HTML block of types 1 to 6, and a list item that can
-    interrupt a paragraph. A text line with fewer ">" is a lazy line and continues
-    the paragraph, but any list item there ends it. A code span ends there too.
+    Estas linhas o encerram (CommonMark 4-5): uma linha em branco ou só de citação, uma citação
+    mais profunda, um cabeçalho, uma quebra temática, um sublinhado setext no item aberto, uma cerca que
+    não é código indentado, um bloco HTML dos tipos 1 a 6, e um item de lista que pode
+    interromper um parágrafo. Uma linha de texto com menos ">" é uma linha preguiçosa e continua
+    o parágrafo, mas qualquer item de lista ali o encerra. Um trecho de código também o encerra ali.
     """
     line_depth, rest = _strip_quotes(line.expandtabs(4))
     in_item = _indent_width(rest) >= list_indent
@@ -244,16 +244,16 @@ def _breaks_paragraph(depth, line, list_indent):
 
 
 def _paragraph_runs(lines, start, depth, list_indent, table_lines=()):
-    """Return (end, last) for the paragraph that continues at LINES[START].
+    """Retorna (end, last) para o parágrafo que continua em LINES[START].
 
-    END is the index of the line that ends it. LAST maps each backtick run length
-    to the index of its last line before END. One scan serves every run in the
-    paragraph, so the cost stays linear in the line count. A backtick on a
-    table row is text, so it closes no code span. TABLE_LINES holds the indexes
-    of those rows. LAST answers which run closes a span that is already open, so
-    two things do not apply here (CommonMark 6.1): a backslash in a code span is
-    text, so an escaped run still closes the span; and the "<" of a later
-    autolink is in the open span, so a backtick there closes the span too.
+    END é o índice da linha que o encerra. LAST mapeia cada comprimento de sequência de crases
+    para o índice de sua última linha antes de END. Uma única varredura atende a todas as sequências do
+    parágrafo, então o custo permanece linear no número de linhas. Uma crase em uma
+    linha de tabela é texto, então não fecha nenhum trecho de código. TABLE_LINES guarda os índices
+    dessas linhas. LAST responde qual sequência fecha um trecho que já está aberto, e duas coisas não se aplicam
+    aqui (CommonMark 6.1): uma barra invertida em um trecho de código é
+    texto, então uma sequência escapada ainda fecha o trecho; e o "<" de um
+    autolink posterior está no trecho aberto, então uma crase ali também fecha o trecho.
     """
     last, end = {}, start
     while end < len(lines) and not _breaks_paragraph(depth, lines[end], list_indent):
@@ -267,37 +267,36 @@ def _paragraph_runs(lines, start, depth, list_indent, table_lines=()):
 
 def _mask_code_spans(line, open_run, closes_later, lines=(), next_index=0, depth=0, skip=0, carry=None,
                      brackets=None, hidden=None):
-    """Blank the code spans in LINE, also a span that wraps across lines.
+    """Apaga os trechos de código em LINE, inclusive um trecho que quebra entre linhas.
 
-    OPEN_RUN is the backtick run length of a span still open from an earlier
-    line, or 0. LINES[NEXT_INDEX:] are the lines after LINE. As in CommonMark 6.1, a
-    span ends at the next run of the same length, and a run that no later run
-    in the paragraph closes is literal text. Outside code spans, fill inline
-    link destinations with underscores, blank link titles, and fill the
-    inline HTML that GitHub does not show. What starts first wins: a code
-    span that opens before "](" hides the link, and a backtick in a link, an
-    autolink or inline HTML is text.
-    DEPTH is the quote depth of the paragraph that LINE is in, or None when no
-    paragraph goes on after LINE, so a link must close in it. SKIP is where a
-    link from an earlier line ends in LINE. When a link goes on in a later
-    line, CARRY gets [lines ahead, column after its ")"]. BRACKETS carries the
-    open "[" marks from line to line of a paragraph. HIDDEN, when it is a list,
-    gets the (start, end) of each underscore fill and of each autolink and
-    inline HTML item, all of it: GitHub reads no emphasis run in one, also
-    where it shows a part (a tag name, an attribute name). Return (masked line, open
-    run).
+    OPEN_RUN é o comprimento da sequência de crases de um trecho ainda aberto em uma linha anterior,
+    ou 0. LINES[NEXT_INDEX:] são as linhas após LINE. Como no CommonMark 6.1, um
+    trecho termina na próxima sequência do mesmo comprimento, e uma sequência que nenhuma sequência
+    posterior do parágrafo fecha é texto literal. Fora dos trechos de código, preenche os destinos
+    de link inline com sublinhados, apaga os títulos de link e preenche o
+    HTML inline que o GitHub não mostra. Vence o que começa primeiro: um trecho de código que
+    abre antes de "](" oculta o link, e uma crase em um link, em um
+    autolink ou em HTML inline é texto.
+    DEPTH é o nível de citação do parágrafo em que LINE está, ou None quando nenhum parágrafo continua após LINE,
+    então um link precisa fechar nele. SKIP é onde um link de uma linha anterior
+    termina em LINE. Quando um link continua em uma linha posterior, CARRY recebe
+    [linhas à frente, coluna após seu ")"]. BRACKETS carrega as marcas "[" abertas de linha em
+    linha de um parágrafo. HIDDEN, quando é uma lista, recebe o (início, fim) de cada
+    preenchimento de sublinhado e de cada item de autolink e de HTML inline, tudo isso: o GitHub não lê
+    sequência de ênfase em nenhum deles, nem onde mostra uma parte (um nome de tag, um nome de atributo).
+    Retorna (linha mascarada, sequência aberta).
     """
     masked = list(line)
     start = 0 if open_run else None
     runs = list(BACKTICK_RUN.finditer(line))
-    last = {len(run.group()): i for i, run in enumerate(runs)}  # last run of each length
+    last = {len(run.group()): i for i, run in enumerate(runs)}  # última sequência de cada tamanho
     opens = [m.end() for m in LINK_OPEN.finditer(line) if not _escaped(line, m.start())]
-    # Autolinks and inline HTML tags: a code span or a link in one is text.
-    # An item is (start, end, the parts of it that GitHub does not show).
+    # Autolinks e tags HTML inline: um trecho de código ou um link dentro deles é texto.
+    # Um item é (início, fim, as partes dele que o GitHub não mostra).
     atoms = [(m.start(), m.end(), ()) for pattern in (AUTOLINK, EMAIL_AUTOLINK) for m in pattern.finditer(line)]
     for m in INLINE_TAG.finditer(line):
-        # GitHub shows no attribute value. A bare word stays, as in the
-        # placeholder "<one of the two>".
+        # O GitHub não mostra valor de atributo. Uma palavra solta permanece, como na
+        # restrição "<one of the two>".
         hide = ()
         if m.group("name") and m.group("name").lower() not in FILTERED_TAGS:
             hide = [value.span() for value in ATTRIBUTE_VALUE.finditer(line, m.end("name"), m.end())]
@@ -308,15 +307,15 @@ def _mask_code_spans(line, open_run, closes_later, lines=(), next_index=0, depth
     marks = [m.start() for m in BRACKET.finditer(line) if not _escaped(line, m.start())]
     if brackets is None:
         brackets = [[], 0]
-    # BRACKETS[0] holds the "[" marks of the paragraph that no "]" closed yet,
-    # True for an image "![". A "[" below BRACKETS[1] is in a link, so it
-    # opens no link (CommonMark 6.3); an image "![" can still open an image.
+    # BRACKETS[0] guarda as marcas "[" do parágrafo que nenhum "]" fechou ainda,
+    # Verdadeiro para uma imagem "![". Um "[" abaixo de BRACKETS[1] está em um link, então
+    # não abre link (CommonMark 6.3); uma imagem "![" ainda pode abrir uma imagem.
     stack = brackets[0]
     a = 0
     b = 0
     k = 0
-    done = skip  # the end of the last code span or link
-    _blank_title(masked, line, 0, skip)  # a link title from an earlier line
+    done = skip  # o fim do último trecho de código ou link
+    _blank_title(masked, line, 0, skip)  # um título de link de uma linha anterior
 
     def pop_bracket():
         image = stack.pop()
@@ -325,7 +324,7 @@ def _mask_code_spans(line, open_run, closes_later, lines=(), next_index=0, depth
         return image, active
 
     def take_brackets(limit):
-        # Read the "[" and "]" marks before LIMIT, outside code, links and tags.
+        # Lê as marcas "[" e "]" antes de LIMIT, fora de código, links e tags.
         nonlocal b
         while b < len(marks) and marks[b] < limit:
             pos = marks[b]
@@ -335,10 +334,10 @@ def _mask_code_spans(line, open_run, closes_later, lines=(), next_index=0, depth
             if line[pos] == "[":
                 stack.append(pos > 0 and line[pos - 1] == "!" and not _escaped(line, pos - 1))
             elif line[pos + 1:pos + 2] != "(" and stack:
-                pop_bracket()  # mask_links reads a "](" mark
+                pop_bracket()  # mask_links lê uma marca "]("
 
     def take_atoms(limit):
-        # Let the autolinks and tags that start before LIMIT start first.
+        # Deixa que os autolinks e tags que começam antes de LIMIT comecem primeiro.
         nonlocal a, done
         while a < len(atoms) and atoms[a][0] < limit:
             begin, end, hide = atoms[a]
@@ -349,12 +348,12 @@ def _mask_code_spans(line, open_run, closes_later, lines=(), next_index=0, depth
             done = end
             if hidden is not None:
                 hidden.append((begin, end))
-            # Keep the spaces, so the token count stays.
+            # Mantém os espaços, para que a contagem de tokens não mude.
             for left, right in hide:
                 masked[left:right] = [c if c.isspace() else "_" for c in line[left:right]]
 
     def mask_links(limit):
-        # Fill the destinations after the "](" marks before LIMIT.
+        # Preenche os destinos após as marcas "](" antes de LIMIT.
         nonlocal k, done
         while k < len(opens) and opens[k] <= limit:
             pos = opens[k]
@@ -362,16 +361,16 @@ def _mask_code_spans(line, open_run, closes_later, lines=(), next_index=0, depth
             take_atoms(pos - 2)
             take_brackets(pos - 2)
             if pos - 2 < done or not stack:
-                continue  # no "[" opens link text, so "](" is text
+                continue  # nenhum "[" abre texto de link, então "](" é texto
             image, active = pop_bracket()
             if not active:
                 continue
             later = (lines[index] for index in range(next_index, len(lines)))
             link = _link_destination_end(line, pos, later, depth)
             if link is None or (link[0] == pos and line[pos:link[1]].strip() != ")"):
-                continue  # with no destination, a "title" is the destination: a gap this reads as no link
+                continue  # sem destino, um "title" é o destino: uma lacuna que isso lê como ausência de link
             if not image:
-                brackets[1] = len(stack)  # a link holds no link
+                brackets[1] = len(stack)  # um link não contém link
             masked[pos:link[0]] = "_" * (link[0] - pos)
             if hidden is not None:
                 hidden.append((pos, link[0]))
@@ -391,10 +390,10 @@ def _mask_code_spans(line, open_run, closes_later, lines=(), next_index=0, depth
         mask_links(run.start())
         take_atoms(run.start())
         if run.start() < done:
-            continue  # a backtick in a link, an autolink or a tag is text
+            continue  # uma crase em um link, em um autolink ou em uma tag é texto
         first = run.start()
         if _escaped(line, first):
-            first, n = first + 1, n - 1  # an escaped backtick is text
+            first, n = first + 1, n - 1  # uma crase escapada é texto
         if n and (last.get(n, -1) > i or closes_later(n)):
             take_brackets(first)
             start, open_run = first, n
@@ -403,17 +402,17 @@ def _mask_code_spans(line, open_run, closes_later, lines=(), next_index=0, depth
     else:
         mask_links(len(line))
         take_atoms(len(line))
-        take_brackets(len(line))  # a "[" that a later line can close
+        take_brackets(len(line))  # um "[" que uma linha posterior pode fechar
     return "".join(masked), open_run
 
 
 def _inline_html_other(line):
-    """Return (start, end, hidden parts) for each comment, processing
-    instruction, declaration and CDATA section that starts and ends in LINE.
+    """Retorna (início, fim, partes ocultas) para cada comentário, instrução de processamento, declaração e
+    seção CDATA que começa e termina em LINE.
 
-    GitHub shows none of a comment or a declaration. Its HTML sanitizer reads
-    a processing instruction and CDATA as a comment that ends at the first ">",
-    so it shows the text after that ">".
+    O GitHub não mostra nenhum comentário ou declaração. Seu sanitizador de HTML lê
+    uma instrução de processamento e um CDATA como um comentário que termina no primeiro ">",
+    então mostra o texto após esse ">".
     """
     found = []
     for opener, closer in INLINE_HTML_OTHER:
@@ -424,7 +423,7 @@ def _inline_html_other(line):
                 continue
             end = line.find(closer, m.end())
             if end < 0:
-                break  # no later opener closes either
+                break  # nenhum abridor posterior também fecha
             end += len(closer)
             shown = end if closer in ("-->", ">") else line.index(">", m.start()) + 1
             found.append((m.start(), end, [(m.start(), shown)]))
@@ -432,13 +431,13 @@ def _inline_html_other(line):
 
 
 def _html_item_wraps(source, masked, hidden, start):
-    """True when an inline HTML item can start in SOURCE and end on a later line.
+    """Verdadeiro quando um item de HTML inline pode começar em SOURCE e terminar em uma linha posterior.
 
-    MASKED is SOURCE masked, at the same length. HIDDEN holds the (start, end)
-    of the items that end in SOURCE. An open tag can go on after the end of
-    the line, also a comment, a processing instruction, a declaration or a
-    CDATA section without its closer in SOURCE. A "<" in a code span, in a hidden
-    range, after a backslash or before START starts no item.
+    MASKED é SOURCE mascarado, com o mesmo comprimento. HIDDEN guarda o (início, fim)
+    dos itens que terminam em SOURCE. Uma tag de abertura pode continuar após o fim
+    da linha, também um comentário, uma instrução de processamento, uma declaração ou uma
+    seção CDATA sem seu fechamento em SOURCE. Um "<" em um trecho de código, em um
+    intervalo oculto, após uma barra invertida ou antes de START não inicia item.
     """
     items = sorted(hidden)
     item = 0
@@ -459,7 +458,7 @@ def _html_item_wraps(source, masked, hidden, start):
 
 
 def _escaped(line, pos):
-    """True when an odd number of backslashes comes right before LINE[POS]."""
+    """Verdadeiro quando um número ímpar de barras invertidas vem logo antes de LINE[POS]."""
     start = pos
     while start and line[start - 1] == "\\":
         start -= 1
@@ -467,10 +466,10 @@ def _escaped(line, pos):
 
 
 def _blank_title(masked, line, start, end):
-    """Blank the link title in MASKED[START:END] with spaces, but keep its ")".
+    """Apaga com espaços o título de link em MASKED[START:END], mas mantém seu ")".
 
-    GitHub shows a title in no text, so it is not prose. The ")" stays, so the
-    link stays one token for the word count, as it is when it has no title.
+    O GitHub não mostra título em texto algum, então ele não é prosa. O ")" permanece, para que o
+    link continue sendo um único token na contagem de palavras, como quando não tem título.
     """
     if start < end:
         masked[start:end] = " " * (end - start)
@@ -479,10 +478,10 @@ def _blank_title(masked, line, start, end):
 
 
 def _char_ref_is_markup(match):
-    """True when the character reference MATCH renders as one character.
+    """Verdadeiro quando a referência de caractere MATCH é renderizada como um único caractere.
 
-    A named reference counts only when its name is in the HTML5 list. A
-    reference that renders as a semicolon is prose: GitHub shows a semicolon.
+    Uma referência nomeada só conta quando seu nome está na lista do HTML5. Uma
+    referência que é renderizada como ponto e vírgula é prosa: o GitHub mostra um ponto e vírgula.
     """
     name, decimal, hexadecimal = match.groups()
     if name is not None:
@@ -492,14 +491,14 @@ def _char_ref_is_markup(match):
 
 
 def _paragraph_lines(later_lines, depth):
-    """Yield (text, column, lines ahead) for the lines that continue the paragraph.
+    """Produz (texto, coluna, linhas à frente) para as linhas que continuam o parágrafo.
 
-    TEXT is the line without its quote prefix, which ends at COLUMN.
+    TEXT é a linha sem seu prefixo de citação, que termina em COLUMN.
 
-    DEPTH is the quote depth of the paragraph, or None when no paragraph goes
-    on. A blank line, a deeper quote and a line that starts a block end the
-    paragraph (CommonMark 4.1 to 4.6, 5.1 and 5.2). A line with fewer ">" is a
-    lazy line and continues it.
+    DEPTH é o nível de citação do parágrafo, ou None quando nenhum parágrafo
+    continua. Uma linha em branco, uma citação mais profunda e uma linha que inicia um bloco encerram o
+    parágrafo (CommonMark 4.1 a 4.6, 5.1 e 5.2). Uma linha com menos ">" é uma
+    linha preguiçosa e continua o parágrafo.
     """
     if depth is None:
         return
@@ -513,10 +512,10 @@ def _paragraph_lines(later_lines, depth):
 
 
 def _skip_link_gap(item, pos, rest):
-    """Skip spaces and tabs from POS, with at most one line ending.
+    """Pula espaços e tabulações a partir de POS, com no máximo uma quebra de linha.
 
-    ITEM is (text, column, lines ahead), and REST yields the next items of the
-    paragraph. Return (item, pos, crossed), or None when the paragraph ends.
+    ITEM é (texto, coluna, linhas à frente), e REST produz os próximos itens do
+    parágrafo. Retorna (item, pos, crossed), ou None quando o parágrafo termina.
     """
     while pos < len(item[0]) and item[0][pos] in " \t":
         pos += 1
@@ -532,10 +531,10 @@ def _skip_link_gap(item, pos, rest):
 
 
 def _skip_link_title(item, pos, rest):
-    """Return (item, pos) after a link title that starts at POS, or None.
+    """Retorna (item, pos) após um título de link que começa em POS, ou None.
 
-    ITEM is (text, column, lines ahead). The title can go on in the next lines
-    of the paragraph (REST), but it must close before the paragraph ends.
+    ITEM é (texto, coluna, linhas à frente). O título pode continuar nas próximas linhas
+    do parágrafo (REST), mas precisa fechar antes que o parágrafo termine.
     """
     line = item[0]
     closer = {'"': '"', "'": "'", "(": ")"}[line[pos]]
@@ -557,16 +556,16 @@ def _skip_link_title(item, pos, rest):
 
 
 def _link_destination_end(text, start, later_lines=(), depth=None):
-    """Return (destination end, link end, carry) for the destination at START, or None.
+    """Retorna (fim do destino, fim do link, carry) para o destino em START, ou None.
 
-    START is after "](". CommonMark 6.3: the destination is in <...>, or it has
-    no space or control character and its parentheses are balanced. An
-    optional title and ")" must follow, in the same paragraph. LATER_LINES are
-    the lines after TEXT, and DEPTH is the quote depth of the paragraph (see
-    _paragraph_lines). Each gap of spaces and tabs may hold one line ending,
-    and the title may span lines. The link end is after ")" when the link
-    closes in TEXT, else the end of TEXT, and CARRY is then (lines ahead,
-    column after ")") of the line where it closes, else None.
+    START fica após "](". CommonMark 6.3: o destino fica em <...>, ou não tem
+    espaço nem caractere de controle e seus parênteses estão balanceados. Um
+    título opcional e ")" devem seguir, no mesmo parágrafo. LATER_LINES são
+    as linhas após TEXT, e DEPTH é o nível de citação do parágrafo (veja
+    _paragraph_lines). Cada intervalo de espaços e tabulações pode conter uma quebra de linha,
+    e o título pode se estender por várias linhas. O fim do link fica após ")" quando o link
+    fecha em TEXT; caso contrário, fica no fim de TEXT, e CARRY é então (linhas à frente,
+    coluna após ")") da linha em que ele fecha; caso contrário, None.
     """
     pos = start
     if pos < len(text) and text[pos] == "<":
@@ -618,12 +617,12 @@ def _link_destination_end(text, start, later_lines=(), depth=None):
 
 
 def _mask_non_prose(text, hidden=None):
-    """Fill character references and autolinks.
+    """Preenche referências de caractere e autolinks.
 
-    The fill is underscores, not spaces, so a token stays one token and word
-    counts do not change. An underscore is not a word character for _count_words.
-    Code spans and link destinations are blanked by _mask_code_spans. HIDDEN,
-    when it is a list, gets the (start, end) of each fill.
+    O preenchimento usa sublinhados, não espaços, para que um token continue sendo um token e as
+    contagens de palavras não mudem. Um sublinhado não é caractere de palavra para _count_words.
+    Trechos de código e destinos de link são apagados por _mask_code_spans. HIDDEN,
+    quando é uma lista, recebe o (início, fim) de cada preenchimento.
     """
     out = []
     pos = done = 0
@@ -650,21 +649,21 @@ def _mask_non_prose(text, hidden=None):
 
 
 def _gfm_autolinks(source, masked, start, depth, hidden):
-    """Add the (start, end) of each autolink in SOURCE[START:] to HIDDEN, for the emphasis view.
+    """Adiciona o (início, fim) de cada autolink em SOURCE[START:] a HIDDEN, para a visão de ênfase.
 
-    These are the links that _mask_non_prose leaves: a GFM extended autolink
-    (www.example.com, https://example.com). An email autolink
-    (<user@example.com>) is in HIDDEN already, so the "<" case here is only a
-    guard. GitHub reads a "*" or "_" in a link as text. MASKED
-    is SOURCE masked: a link starts only where the two agree, and not in a
-    range that HIDDEN already holds, so not in code, a link destination, an
-    autolink or inline HTML (all of it, also the text of a processing
-    instruction after its first ">"). START is where the text of the line
-    starts, after a quote or list marker. As on GitHub (cmark-gfm), no extended
-    autolink starts after a "[" that no "]" closed yet. DEPTH is the number of
-    such "[" marks before the line. Return the number after the line.
+    São os links que _mask_non_prose deixa: um autolink estendido do GFM
+    (www.example.com, https://example.com). Um autolink de e-mail
+    (<user@example.com>) já está em HIDDEN, então o caso "<" aqui é apenas
+    uma proteção. O GitHub lê um "*" ou "_" em um link como texto. MASKED
+    é SOURCE mascarado: um link começa somente onde os dois concordam, e não
+    em um intervalo que HIDDEN já contém, então não em código, destino de link,
+    autolink ou HTML inline (tudo isso, também o texto de uma instrução de
+    processamento após seu primeiro ">"). START é onde o texto da linha
+    começa, após uma citação ou marcador de lista. Como no GitHub (cmark-gfm), nenhum
+    autolink estendido começa após um "[" que nenhum "]" ainda fechou. DEPTH é o número de
+    marcas "[" desse tipo antes da linha. Retorna o número após a linha.
     """
-    items = []  # the ranges in HIDDEN, merged
+    items = []  # os intervalos em HIDDEN, mesclados
     for begin, end in sorted(hidden):
         if items and begin <= items[-1][1]:
             items[-1][1] = max(items[-1][1], end)
@@ -701,21 +700,21 @@ def _gfm_autolinks(source, masked, start, depth, hidden):
 
 
 def _fill(text, ranges):
-    """Return TEXT with each (start, end) in RANGES filled with underscores, at the same length."""
+    """Retorna TEXT com cada (início, fim) em RANGES preenchido com sublinhados, no mesmo comprimento."""
     for start, end in ranges:
         text = text[:start] + "_" * (end - start) + text[end:]
     return text
 
 
 def _gfm_extended_autolink(text, pos, start):
-    """Return (start, end) of the GFM extended autolink at the "w" or ":" at TEXT[POS], or None.
+    """Retorna (início, fim) do autolink estendido do GFM em "w" ou ":" em TEXT[POS], ou None.
 
-    This follows www_match and url_match of GitHub's parser (cmark-gfm). A
-    "www." link starts after white space, "*", "_", "~" or "(", or at START. A
-    ":" ends the scheme http, https or ftp, which starts the link. The domain
-    must pass _gfm_domain. The link ends before white space or "<", without
-    its trailing punctuation (_gfm_link_end). An escaped ":" has a backslash
-    before it, so no scheme.
+    Segue www_match e url_match do parser do GitHub (cmark-gfm). Um link
+    "www." começa após espaço em branco, "*", "_", "~" ou "(", ou em START. Um
+    ":" encerra o esquema http, https ou ftp, que inicia o link. O domínio
+    deve passar em _gfm_domain. O link termina antes de espaço em branco ou "<", sem
+    sua pontuação final (_gfm_link_end). Um ":" escapado tem uma barra invertida
+    antes dele, então não há esquema.
     """
     if text[pos] == "w":
         if pos > start and text[pos - 1] not in "*_~( \t\r\n":
@@ -737,17 +736,17 @@ def _gfm_extended_autolink(text, pos, start):
 
 
 def _gfm_domain(text, start):
-    """True when GitHub reads the domain at TEXT[START:] as the domain of a link (cmark-gfm check_domain).
+    """Verdadeiro quando o GitHub lê o domínio em TEXT[START:] como o domínio de um link (cmark-gfm check_domain).
 
-    The domain ends at the first character that is not a letter, a digit,
-    "-", "_", "." or one after a backslash. An underscore in one of its last
-    two parts makes it no domain, unless it has more than ten dots. (cmark-gfm
-    also wants a dot in the domain of a "www." link: the dot of "www." counts,
-    unless the paragraph ends there, and then the link holds no "*" or "_".)
-    cmark-gfm reads the domain byte by byte, so it ends after the first
-    character that is not ASCII.
+    O domínio termina no primeiro caractere que não é letra, dígito,
+    "-", "_", "." ou um após uma barra invertida. Um sublinhado em uma de suas duas últimas
+    partes torna aquilo não um domínio, a menos que tenha mais de dez pontos. (O cmark-gfm
+    também exige um ponto no domínio de um link "www.": o ponto de "www." conta,
+    a menos que o parágrafo termine ali, e nesse caso o link não contém "*" ou "_".)
+    O cmark-gfm lê o domínio byte a byte, então termina após o primeiro
+    caractere que não é ASCII.
     """
-    dots = before_last = in_last = 0  # the dots, the underscores in the last two parts
+    dots = before_last = in_last = 0  # os pontos e os sublinhados nas duas últimas partes
     pos = start + 1 if text[start].isascii() else len(text)
     while pos < len(text):
         char = text[pos]
@@ -766,11 +765,11 @@ def _gfm_domain(text, start):
 
 
 def _gfm_link_end(text, start, end):
-    """Return END without the trailing punctuation that GitHub leaves out of a link (cmark-gfm autolink_delim).
+    """Retorna END sem a pontuação final que o GitHub deixa fora de um link (cmark-gfm autolink_delim).
 
-    TEXT[START:END] is the link from its "w" or ":". The punctuation is
-    ? ! . , : * _ ~ ' ", a character reference such as "&amp;", and a ")" that
-    has no "(" in the link.
+    TEXT[START:END] é o link a partir de seu "w" ou ":". A pontuação é
+    ? ! . , : * _ ~ ' ", uma referência de caractere como "&amp;", e um ")" que
+    não tem "(" no link.
     """
     opening, closing = text.count("(", start, end), text.count(")", start, end)
     while end > start:
@@ -793,14 +792,14 @@ def _gfm_link_end(text, start, end):
 
 
 def _emphasis_view(source, masked, hidden):
-    """Return SOURCE with each "*", "_" and "~" that the masking hid shown as "x".
+    """Retorna SOURCE com cada "*", "_" e "~" que a mascaragem ocultou exibidos como "x".
 
-    MASKED is SOURCE masked, at the same length. HIDDEN holds the (start, end)
-    of each underscore fill, where a "_" stays the same, of each autolink and
-    inline HTML item, and of each autolink that _gfm_autolinks finds. The
-    emphasis runs are read in this view, as GitHub reads them: a code span next
-    to "**" is a backtick there, and a "*" or "_" in a code span, a link
-    destination, an autolink or inline HTML is no run.
+    MASKED é SOURCE mascarado, com o mesmo comprimento. HIDDEN guarda o (início, fim)
+    de cada preenchimento de sublinhado, onde um "_" permanece o mesmo, de cada item de autolink e de
+    HTML inline, e de cada autolink que _gfm_autolinks encontra. As
+    sequências de ênfase são lidas nesta visão, como o GitHub as lê: um trecho de código
+    ao lado de "**" é uma crase ali, e um "*" ou "_" em um trecho de código, em um destino de link,
+    em um autolink ou em HTML inline não é sequência.
     """
     view = ["x" if original in "*_~" and char != original else original
             for char, original in zip(masked, source)]
@@ -812,10 +811,10 @@ def _emphasis_view(source, masked, hidden):
 
 
 def _flanking(char):
-    """Classify CHAR next to a delimiter run: "space", "punct", or "other".
+    """Classifica CHAR ao lado de uma sequência delimitadora: "space", "punct" ou "other".
 
-    The classes are those of GitHub's parser (cmark-gfm): punctuation is ASCII
-    punctuation or a Unicode P* character, so a symbol such as "→" is "other".
+    As classes são as do parser do GitHub (cmark-gfm): pontuação é pontuação ASCII
+    ou um caractere Unicode P*, então um símbolo como "→" é "other".
     """
     if char in UNICODE_SPACE:
         return "space"
@@ -825,29 +824,28 @@ def _flanking(char):
 
 
 def _emphasis_runs(text):
-    """Return the end offsets of the "*" and "_" runs in TEXT that emphasis uses.
+    """Retorna os fins dos "*" e "_" em TEXT que a ênfase usa.
 
-    TEXT is one prose block. This follows the delimiter run rules of
-    CommonMark 6.2 and its "process emphasis" procedure. A left-flanking run can
-    open, and a right-flanking run can close. An "_" run that is both opens only
-    after punctuation and closes only before punctuation, so an underscore
-    inside a word does neither. A run closes when an open run of the same
-    character comes before it anywhere in the block, also in an earlier
-    sentence. The rule of 3 applies: when one of the two runs can both open and
-    close, their lengths must not add up to a multiple of 3, unless both are
-    multiples of 3. The open runs between the two close with them, and their
-    markers stay text. Emphasis uses a run when it uses one or more of its
-    markers, to open or to close. A backslash makes the first marker of a run
-    text. As in GitHub's parser (cmark-gfm), the strikethrough runs ("~" and
-    "~~") are in the same stack: a closing one removes its opener and the runs
-    between. A "~" next to a "*" or "_" run is skipped when the run is
-    classified. BOTTOMS keeps the cost linear: after a search for an opener
-    fails, the next search for a closer of the same character and length
-    modulo 3 stops there.
+    TEXT é um bloco de prosa. Isto segue as regras de sequência delimitadora do
+    CommonMark 6.2 e seu procedimento "process emphasis". Uma sequência esquerda-flanqueada
+    pode abrir, e uma sequência direita-flanqueada pode fechar. Uma sequência "_" que é as duas
+    abre somente após pontuação e fecha somente antes de pontuação, então um sublinhado
+    dentro de uma palavra não faz nem uma coisa nem outra. Uma sequência fecha quando uma sequência aberta do mesmo
+    caractere vem antes dela em qualquer lugar do bloco, também em uma frase anterior. Aplica-se a regra do 3: quando uma das duas sequências pode tanto abrir
+    quanto fechar, seus comprimentos não podem somar um múltiplo de 3, a menos que ambos sejam
+    múltiplos de 3. As sequências abertas entre as duas fecham junto com elas, e seus
+    marcadores continuam sendo texto. A ênfase usa uma sequência quando usa um ou mais de seus
+    marcadores, para abrir ou fechar. Uma barra invertida torna o primeiro marcador de uma sequência
+    texto. Como no parser do GitHub (cmark-gfm), as sequências de tachado ("~" e
+    "~~") estão na mesma pilha: um fechador remove seu abridor e as
+    sequências entre eles. Um "~" ao lado de uma sequência "*" ou "_" é ignorado quando a
+    sequência é classificada. BOTTOMS mantém o custo linear: após uma busca por um abridor
+    falhar, a próxima busca por um fechador do mesmo caractere e comprimento
+    módulo 3 para ali.
     """
     ends = set()
-    stack = []  # [character, length left, length, can close, end offset] of each open run
-    bottoms = {}  # (character, length % 3) of a closer -> stack size below which no opener fits
+    stack = []  # [caractere, comprimento restante, comprimento, pode fechar, deslocamento final] de cada sequência aberta
+    bottoms = {}  # (caractere, comprimento % 3) de um fechador -> tamanho da pilha abaixo do qual nenhum abridor serve
 
     def cut(size):
         del stack[size:]
@@ -855,12 +853,12 @@ def _emphasis_runs(text):
             bottoms[key] = min(bottoms[key], size)
 
     for run in EMPHASIS_RUN.finditer(text):
-        start = run.start() + _escaped(text, run.start())  # a backslash makes the first marker text
+        start = run.start() + _escaped(text, run.start())  # uma barra invertida torna o primeiro marcador texto
         if start == run.end():
             continue
         char, length = run.group()[0], run.end() - start
         if char == "~" and length > 2:
-            continue  # a strikethrough run has one or two markers
+            continue  # uma sequência de tachado tem um ou dois marcadores
         left, right = start, run.end()
         while char != "~" and left and text[left - 1] == "~":
             left -= 1
@@ -885,7 +883,7 @@ def _emphasis_runs(text):
                 bottoms[key] = len(stack)
                 break
             if char == "~":
-                cut(index)  # the strikethrough closes, with both runs and all runs between
+                cut(index)  # o tachado fecha, com as duas sequências e todas as sequências entre elas
                 length = 0
                 break
             ends.update((run.end(), open_end))
@@ -902,16 +900,16 @@ def _emphasis_runs(text):
 
 
 def _sentence_starts(text, view=None, emphasis=None):
-    """Return the offset of each sentence start in text.
+    """Retorna o deslocamento de cada início de frase em text.
 
-    A sentence ends at a word that ends in terminal punctuation, after any
-    closing quotes or brackets. Known abbreviations do not end a sentence.
-    VIEW is TEXT as _emphasis_view gives it, where the emphasis runs are read.
-    A "*" or "_" after the stop ends the sentence only when emphasis uses it,
-    as GitHub shows it. An underscore that the masking put there is no run.
-    EMPHASIS holds the end offsets of the runs that emphasis uses. When it is
-    None, the runs are read in VIEW. One pass over the words keeps the cost
-    linear in the text length.
+    Uma frase termina em uma palavra que termina em pontuação final, após quaisquer
+    aspas ou colchetes de fechamento. Abreviações conhecidas não encerram uma frase.
+    VIEW é TEXT como _emphasis_view o fornece, onde as sequências de ênfase são lidas.
+    Um "*" ou "_" após a parada encerra a frase somente quando a ênfase o usa,
+    como o GitHub mostra. Um sublinhado que a mascaragem colocou ali não é sequência.
+    EMPHASIS guarda os fins das sequências que a ênfase usa. Quando é
+    None, as sequências são lidas em VIEW. Uma passagem pelas palavras mantém o custo
+    linear no comprimento do texto.
     """
     words = list(re.finditer(r"\S+", text))
     if not words:
@@ -938,14 +936,14 @@ def _sentence_starts(text, view=None, emphasis=None):
 
 
 def _long_sentence_findings(pieces, filename, emphasis=None):
-    """Flag long sentences in one prose block.
+    """Sinaliza frases longas em um bloco de prosa.
 
-    pieces is a list of (lineno, source_column, text, view, ...) tuples. TEXT is the
-    line with code spans and links masked. VIEW is the line as _emphasis_view
-    gives it, at the same length. The texts are joined with spaces, so a
-    sentence wrapped across source lines is counted once, and each finding
-    points at the line and column where it starts. EMPHASIS holds the end
-    offsets of the runs that emphasis uses in the joined views, or None.
+    pieces é uma lista de tuplas (lineno, source_column, text, view, ...). TEXT é a
+    linha com trechos de código e links mascarados. VIEW é a linha como _emphasis_view
+    a fornece, com o mesmo comprimento. Os textos são unidos com espaços, para que uma
+    frase quebrada entre linhas de origem seja contada uma vez, e cada achado
+    aponta para a linha e a coluna onde ela começa. EMPHASIS guarda os fins
+    das sequências que a ênfase usa nas visões unidas, ou None.
     """
     offsets, position = [], 0
     for piece in pieces:
@@ -966,17 +964,17 @@ def _long_sentence_findings(pieces, filename, emphasis=None):
                          "col": source_column + start - offset + 1,
                          "rule": "long-sentence", "level": "advisory-free",
                          "match": f"{n} words",
-                         "message": f"Sentence has {n} words (cap {MAX_WORDS}). Split it."})
+                         "message": f"A frase tem {n} palavras (limite {MAX_WORDS}). Divida-a."})
     return findings
 
 
 def _wrapped_findings(prose, filename):
-    """Return the RULES findings that a line break splits: "spin" at the end of a line, "up" on the next.
+    """Retorna os achados de RULES que uma quebra de linha divide: "spin" no fim de uma linha, "up" na seguinte.
 
-    PROSE is one block as lint() collects it. check() reads each line on its own,
-    so it finds a match that stays on one line. This joins the lines of each
-    paragraph in the block with one space and keeps the matches that start and
-    end on different lines.
+    PROSE é um bloco como lint() o coleta. check() lê cada linha isoladamente,
+    então não encontra uma correspondência que se estende por duas linhas. Isto une as linhas de
+    cada parágrafo do bloco com um espaço e mantém as correspondências que começam e
+    terminam em linhas diferentes.
     """
     findings = []
     start = 0
@@ -1008,25 +1006,25 @@ def _wrapped_findings(prose, filename):
 
 
 def _block_emphasis(blocks):
-    """Return, for each block in BLOCKS, the end offsets of the runs that emphasis uses.
+    """Retorna, para cada bloco em BLOCKS, os fins das sequências que a ênfase usa.
 
-    A block is a list of (lineno, source_column, text, view, paragraph, wraps,
-    unsure) pieces, and the offsets are in its views joined with spaces.
-    GitHub reads the emphasis of a paragraph as a whole. A lazy continuation
-    line stays in that paragraph and in its block. A flush can still split a
-    paragraph, so the runs are read in the joined views of all pieces of a
-    PARAGRAPH. WRAPS is True when an inline HTML item can start in the
-    piece and end on a later line. The view does not show where that item
-    ends. UNSURE is True when GitHub can put the line in another paragraph
-    than the main loop does. So when a piece other than the last piece of a
-    paragraph wraps, or when a piece is unsure, each run of that paragraph
-    counts as used, as before this check.
+    Um bloco é uma lista de partes (lineno, source_column, text, view, paragraph, wraps,
+    unsure), e os deslocamentos ficam em suas visões unidas com espaços.
+    O GitHub lê a ênfase de um parágrafo como um todo. Uma linha preguiçosa de continuação
+    permanece nesse parágrafo e nesse bloco. Um flush (esvaziamento) ainda pode dividir um
+    parágrafo, então as sequências são lidas nas visões unidas de todas as partes de um
+    PARAGRAPH. WRAPS é True quando um item de HTML inline pode começar na
+    parte e terminar em uma linha posterior. A visão não mostra onde esse item
+    termina. UNSURE é True quando o GitHub pode colocar a linha em outro parágrafo
+    do que o laço principal faz. Assim, quando uma parte que não é a última de um
+    parágrafo quebra, ou quando uma parte é incerta, cada sequência desse parágrafo
+    conta como usada, como antes desta verificação.
     """
     flat = [piece for block in blocks for piece in block]
-    paragraphs = {}  # paragraph -> the indexes of its pieces in FLAT
+    paragraphs = {}  # parágrafo -> os índices de suas partes em FLAT
     for index, piece in enumerate(flat):
         paragraphs.setdefault(piece[4], []).append(index)
-    used = [None] * len(flat)  # the run ends of each piece, in its view
+    used = [None] * len(flat)  # os fins de sequência de cada parte, na sua visão
     for indexes in paragraphs.values():
         view = " ".join(flat[index][3] for index in indexes)
         if any(flat[index][5] for index in indexes[:-1]) or any(flat[index][6] for index in indexes):
@@ -1051,14 +1049,14 @@ def _block_emphasis(blocks):
     return result
 
 
-# One blockquote level: up to three spaces, ">", and one optional space.
+# Um nível de citação: até três espaços, ">" e um espaço opcional.
 QUOTE_LEVEL = re.compile(r" {0,3}> ?")
 
 
 def _strip_quotes(line, depth=None):
-    """Return (levels, rest): the blockquote levels that start LINE and the text after them.
+    """Retorna (levels, rest): os níveis de citação que iniciam LINE e o texto após eles.
 
-    With DEPTH, remove at most DEPTH levels: a deeper ">" is content.
+    Com DEPTH, remove no máximo DEPTH níveis: um ">" mais profundo é conteúdo.
     """
     levels, pos = 0, 0
     while depth is None or levels < depth:
@@ -1070,41 +1068,41 @@ def _strip_quotes(line, depth=None):
 
 
 def _indent_width(text):
-    """Columns of the spaces and tabs that start TEXT, with a tab stop of 4."""
+    """Colunas dos espaços e tabulações que iniciam TEXT, com parada de tabulação de 4."""
     return len(text[:len(text) - len(text.lstrip(" \t"))].expandtabs(4))
 
 
 def _fence_ends_with_quote(fence, line):
-    """True when LINE has fewer blockquote levels than the open FENCE."""
+    """Verdadeiro quando LINE tem menos níveis de citação que a cerca aberta FENCE."""
     return fence is not None and _strip_quotes(line.expandtabs(4), fence[1])[0] < fence[1]
 
 
-# A list marker, then a fence, at the start of a line. At most three spaces of
-# indent, also after a blockquote prefix. A space or a tab follows the marker.
-# Each space of the quote prefix has one place to go, so a deep prefix does not
-# make the regex backtrack (#75).
+# Um marcador de lista seguido de uma cerca, no início de uma linha. No máximo três espaços de
+# recuo, também após um prefixo de citação. Um espaço ou uma tabulação segue o marcador.
+# Cada espaço do prefixo de citação tem um lugar para ir, então um prefixo profundo não
+# faz a regex retroceder (#75).
 MARKER_THEN_FENCE = re.compile(
     r"^((?: {0,3}>(?: {0,4}>)* ?)?)( {0,3})([-*+]|[0-9]{1,9}[.)])([ \t]+)(`{3,}|~{3,})"
 )
 
 
 def _line_for_opening_fence(line, in_paragraph=False, list_indent=0):
-    """Return LINE with one list marker blanked when a fence follows it.
+    """Retorna LINE com um marcador de lista apagado quando uma cerca o segue.
 
-    The marker keeps its width, so the fence indent does not move. A line
-    that is not this shape is returned unchanged. The marker is blanked only
-    when a list item can start on LINE: IN_PARAGRAPH (the line would else
-    continue a paragraph at its quote depth) and LIST_INDENT go to _list_item.
-    So "2. ```" after a paragraph line is text, not a fence. The
-    dangling-conjunction pass does not use this: it already tracks a fence on
-    a marker line.
+    O marcador mantém sua largura, então o recuo da cerca não se move. Uma linha que
+    não tem esse formato é retornada sem alteração. O marcador é apagado somente
+    quando um item de lista pode iniciar em LINE: IN_PARAGRAPH (a linha, de outro modo,
+    continuaria um parágrafo em seu nível de citação) e LIST_INDENT vão para _list_item.
+    Assim, "2. ```" após uma linha de parágrafo é texto, não uma cerca. A
+    passagem de conjunção solta não usa isto: ela já rastreia uma cerca em uma
+    linha de marcador.
     """
     match = MARKER_THEN_FENCE.match(line)
     if not match:
         return line
     gap = len((line[:match.end(4)].expandtabs(4)))-len(line[:match.start(4)].expandtabs(4))
     if gap > 4:
-        # More than four spaces after the marker: the fence is indented code in the item.
+        # Mais de quatro espaços após o marcador: a cerca é código indentado no item.
         return line
     rest = _strip_quotes(line.expandtabs(4))[1]
     if not _list_item(rest, list_indent, in_paragraph):
@@ -1113,35 +1111,35 @@ def _line_for_opening_fence(line, in_paragraph=False, list_indent=0):
 
 
 def _fence_item_indent(fence_line, raw_line, fence, list_indent, list_depth=0):
-    """Return the content indent of the list item that holds a new FENCE, or 0.
+    """Retorna o recuo de conteúdo do item de lista que contém uma nova FENCE, ou 0.
 
-    FENCE_LINE is RAW_LINE with a list marker blanked when the fence is on the
-    line of that marker: then the item is the new one. Else the fence is in
-    the open item when its indent reaches LIST_INDENT and it is at the quote
-    depth of that item, LIST_DEPTH. The indent counts after the quote prefix of
-    the fence.
+    FENCE_LINE é RAW_LINE com um marcador de lista apagado quando a cerca está na
+    linha desse marcador: então o item é o novo. Caso contrário, a cerca está no
+    item aberto quando seu recuo alcança LIST_INDENT e ela está no nível de citação
+    desse item, LIST_DEPTH. O recuo conta após o prefixo de citação da
+    cerca.
     """
     if fence_line != raw_line:
         item = LIST_ITEM_INDENT.match(_strip_quotes(raw_line.expandtabs(4), fence[1])[1])
         if item:
             spaces = len(item.group(3))
-            # More than four spaces after the marker: the content starts one column after it.
+            # Mais de quatro espaços após o marcador: o conteúdo começa uma coluna depois dele.
             return len(item.group(0)) if 0 < spaces <= 4 else len(item.group(0)) - spaces + 1
     return list_indent if list_indent and fence[2] >= list_indent and fence[1] == list_depth else 0
 
 
 def _fence_step(fence, line):
-    """Return (is_fence_line, open_fence) after LINE.
+    """Retorna (is_fence_line, open_fence) após LINE.
 
-    FENCE is None, or the open fence as (run, quote depth, indent). This follows
-    CommonMark 4.5 for blockquotes and for the fence itself: a fence in a blockquote
-    ends when its quote ends. Only a run of the same character, at least as long,
-    with only spaces or tabs after it, closes the block. A backtick fence has no
-    backtick in its info string. List items are not tracked, so the indent of a
-    fence is not limited to three columns. A closing fence may have at most three
-    columns more indent than the opening fence, also at the top level.
+    FENCE é None, ou a cerca aberta como (sequência, nível de citação, recuo). Isto segue
+    o CommonMark 4.5 para citações e para a própria cerca: uma cerca em um bloco de citação
+    termina quando sua citação termina. Somente uma sequência do mesmo caractere, de pelo menos o mesmo comprimento,
+    com apenas espaços ou tabulações depois, fecha o bloco. Uma cerca de crase não tem
+    crase em sua string de informação. Itens de lista não são rastreados, então o recuo de uma
+    cerca não é limitado a três colunas. Uma cerca de fechamento pode ter no máximo três
+    colunas a mais de recuo que a cerca de abertura, também no nível superior.
     """
-    # Tabs become spaces from the real column, so a tab after ">" counts correctly.
+    # Tabulações viram espaços a partir da coluna real, então uma tabulação após ">" é contada corretamente.
     line = line.expandtabs(4)
     if fence is None:
         depth, rest = _strip_quotes(line)
@@ -1154,7 +1152,7 @@ def _fence_step(fence, line):
             return False, None
         return True, (run, depth, _indent_width(rest))
     if _fence_ends_with_quote(fence, line):
-        # The quote that holds the fence ended, so the fence ended too.
+        # A citação que contém a cerca terminou, então a cerca também terminou.
         return _fence_step(None, line)
     run, depth, indent = fence
     rest = _strip_quotes(line, depth)[1]
@@ -1167,8 +1165,8 @@ def _fence_step(fence, line):
     return False, fence
 
 
-# CommonMark 4.6: how each kind of HTML block starts, and the text that ends it.
-# None: the block ends at a blank line (types 6 and 7).
+# CommonMark 4.6: como cada tipo de bloco HTML começa e o texto que o encerra.
+# None: o bloco termina em uma linha em branco (tipos 6 e 7).
 _BLOCK_TAGS = (
     "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|"
     "details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|"
@@ -1186,33 +1184,33 @@ HTML_BLOCK_KINDS = [
     (re.compile(rf"^ {{0,3}}</?(?:{_BLOCK_TAGS})(?:[ \t]|/?>|$)", re.I), None),
 ]
 HTML_COMMENT_END = HTML_BLOCK_KINDS[1][1]
-# Type 7: one complete open or closing tag alone on its line (CommonMark 6.6 grammar).
-# It cannot interrupt a paragraph. In one line, CommonMark whitespace is a space or a
-# tab: a no-break space or another Unicode space is text, so the line is no tag.
+# Tipo 7: uma tag completa de abertura ou fechamento sozinha em sua linha (gramática do CommonMark 6.6).
+# Não pode interromper um parágrafo. Em uma linha, o espaço em branco do CommonMark é um espaço ou uma
+# tabulação: um espaço sem quebra ou outro espaço Unicode é texto, então a linha não é tag.
 _ATTRIBUTE = (r"[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*"
               r"(?:[ \t]*=[ \t]*(?:[^ \t\"'=<>`]+|'[^']*'|\"[^\"]*\"))?")
-# The names of type 1 (pre, script, style, textarea) never start a type 7 block,
-# as an open tag or as a closing tag. A custom name such as pre-x is no type 1 name.
+# Os nomes do tipo 1 (pre, script, style, textarea) nunca iniciam um bloco do tipo 7,
+# nem como tag de abertura nem como tag de fechamento. Um nome personalizado como pre-x não é nome do tipo 1.
 _TYPE1_NAME = r"(?!(?i:pre|script|style|textarea)(?![A-Za-z0-9-]))"
 HTML_TYPE7 = re.compile(
     rf"^ {{0,3}}(?:<{_TYPE1_NAME}[A-Za-z][A-Za-z0-9-]*(?:{_ATTRIBUTE})*[ \t]*/?>"
     rf"|</{_TYPE1_NAME}[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$")
-# Lines that end a paragraph and are no paragraph line, after the quote prefix: an ATX
-# heading and a thematic break of one repeated character. A quote line with no text
-# also ends a paragraph.
+# Linhas que encerram um parágrafo e não são linha de parágrafo, após o prefixo de citação: um cabeçalho ATX
+# e uma quebra temática de um caractere repetido. Uma linha de citação sem texto
+# também encerra um parágrafo.
 NO_PARAGRAPH = re.compile(
     r"^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:-[ \t]*){3,}$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$)")
-# A setext underline. It ends a paragraph only when a paragraph is open at the same
-# quote depth. Else it is text, also as a lazy line after a quote (CommonMark 4.3).
+# Um sublinhado setext. Encerra um parágrafo somente quando há um parágrafo aberto no mesmo
+# nível de citação. Caso contrário é texto, também como linha preguiçosa após uma citação (CommonMark 4.3).
 SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 
 
 def _html_block_step(block, line, in_paragraph):
-    """Return (in_html_block, open_block) for LINE.
+    """Retorna (in_html_block, open_block) para LINE.
 
-    BLOCK is None, False (an HTML block that ends at a blank line), or the pattern
-    that ends the open block. IN_PARAGRAPH: a paragraph is open before LINE. A ">"
-    in an HTML block is text, so it opens no fence.
+    BLOCK é None, False (um bloco HTML que termina em uma linha em branco), ou o padrão
+    que encerra o bloco aberto. IN_PARAGRAPH: um parágrafo está aberto antes de LINE. Um ">"
+    em um bloco HTML é texto, então não abre cerca.
     """
     if block is None:
         for start, end in HTML_BLOCK_KINDS:
@@ -1228,22 +1226,22 @@ def _html_block_step(block, line, in_paragraph):
     return True, (None if block.search(line) else block)
 
 
-# GitHub shows the text of an HTML block of type 6 or 7. It also shows the text of a
-# <script>, <style> or <textarea> block, because it escapes these tags (tagfilter). It
-# shows a <pre> block as code, and it hides a comment and a "<?", "<!X" or CDATA block.
+# O GitHub mostra o texto de um bloco HTML do tipo 6 ou 7. Também mostra o texto de um
+# bloco <script>, <style> ou <textarea>, porque escapa essas tags (tagfilter). Ele
+# mostra um bloco <pre> como código, e oculta um comentário e um bloco "<?", "<!X" ou CDATA.
 SHOWN_TYPE1 = re.compile(r"^ {0,3}<(?i:script|style|textarea)(?:[ \t]|>|$)")
 
 
 def _block_shows_text(block, line):
-    """True when GitHub shows the text of the HTML BLOCK that starts on LINE as prose."""
+    """Verdadeiro quando o GitHub mostra o texto do BLOCO HTML que começa em LINE como prosa."""
     return block is False or bool(SHOWN_TYPE1.match(line))
 
 
 def _tab_item(line):
-    """Match LINE as a list marker that the pass reads as no item, or return None.
+    """Casa LINE como um marcador de lista que o parser lê como nenhum item, ou retorna None.
 
-    The marker has a tab after it, or nothing after it (an empty item). Tabs become
-    spaces, so the match has the columns of GitHub.
+    O marcador tem uma tabulação depois, ou nada depois (um item vazio). As tabulações viram
+    espaços, então a correspondência tem as colunas do GitHub.
     """
     expanded = line.expandtabs(4)
     return LIST_ITEM_START.match(expanded) or LIST_ITEM_START.match(expanded + " ")
@@ -1258,12 +1256,12 @@ def _is_list_continuation(line, content_indent):
 
 
 def _split_table_row(line):
-    """Return trimmed table cells and their zero-based source columns.
+    """Retorna as células de tabela aparadas e suas colunas de origem baseadas em zero.
 
-    A row needs a leading or trailing pipe, or a pipe between two cells.
-    Escaped pipes stay in their cell. This deliberately implements only the
-    ordinary Markdown table shape; it is enough to distinguish a table from
-    prose that happens to contain a pipe.
+    Uma linha precisa de um pipe inicial ou final, ou de um pipe entre duas células.
+    Pipes escapados ficam em sua célula. Isto implementa deliberadamente apenas o formato
+    comum de tabela Markdown; é suficiente para distinguir uma tabela de
+    prosa que por acaso contém um pipe.
     """
     left = len(line) - len(line.lstrip())
     right = len(line.rstrip())
@@ -1292,13 +1290,13 @@ def _split_table_row(line):
 
 
 def _markdown_table_cells(lines):
-    """Map ordinary Markdown table rows to their prose cells.
+    """Mapeia linhas comuns de tabela Markdown para suas células de prosa.
 
-    The separator row anchors detection, so pipe-containing prose is not
-    treated as a table. Both leading-pipe and no-leading-pipe table styles are
-    accepted. As in GFM, the header and separator must have the same number of
-    cells, but a body row may have fewer or more. A line without a pipe ends
-    the table.
+    A linha separadora ancora a detecção, para que prosa com pipe não seja
+    tratada como tabela. Os estilos de tabela com e sem pipe inicial são
+    aceitos. Como no GFM, o cabeçalho e o separador devem ter o mesmo número de
+    células, mas uma linha do corpo pode ter menos ou mais. Uma linha sem pipe encerra
+    a tabela.
     """
     table_cells = {}
     index = 1
@@ -1327,28 +1325,28 @@ def _dangling_conjunction_findings(text, filename):
     lines = text.splitlines()
     findings = []
     fence = None
-    # The content indent of the list item whose marker line opened FENCE (0: none). On
-    # GitHub such a fence ends with its item at the latest.
+    # O recuo de conteúdo do item de lista cuja linha de marcador abriu FENCE (0: nenhum). No
+    # GitHub, essa cerca termina junto com o item, no máximo.
     fence_container = 0
-    # True after a fence on the line of a list marker (see below). From there on, a
-    # fence that opens in a list item ends with its item, as on GitHub. Before it, such
-    # a fence can go on after the item, as in the earlier versions of this pass, so a
-    # document with no fence on a marker line keeps its findings.
+    # Verdadeiro após uma cerca na linha de um marcador de lista (veja abaixo). A partir daí, uma
+    # cerca que abre em um item de lista termina junto com o item, como no GitHub. Antes disso, essa
+    # cerca pode continuar após o item, como nas versões anteriores desta passagem, então um
+    # documento sem cerca em linha de marcador mantém seus achados.
     marker_fences = False
-    # The HTML block open outside the item loop below, as _html_block_step returns it,
-    # the content indent of the list item that holds it (0: no item), and whether
-    # GitHub shows its text.
+    # O bloco HTML aberto fora do laço de itens abaixo, como _html_block_step o retorna,
+    # o recuo de conteúdo do item de lista que o contém (0: nenhum item), e se
+    # o GitHub mostra seu texto.
     html_block, html_container, html_shows = None, 0, False
-    # The content indents of the list items that can still hold a line, outermost first.
+    # Os recuos de conteúdo dos itens de lista que ainda podem conter uma linha, do mais externo para o mais interno.
     open_items = []
-    # A paragraph is open before the line: a text line with less indent continues it
-    # (a lazy line). PARAGRAPH_INDENT is the content indent of the list item that holds
-    # the paragraph (0: no item), or None in a quote. As in cmark-gfm, type 7 cannot
-    # interrupt the paragraph on a line that is in that item too.
+    # Um parágrafo está aberto antes da linha: uma linha de texto com menos recuo o continua
+    # (uma linha preguiçosa). PARAGRAPH_INDENT é o recuo de conteúdo do item de lista que contém
+    # o parágrafo (0: nenhum item), ou None em uma citação. Como no cmark-gfm, o tipo 7 não pode
+    # interromper o parágrafo em uma linha que também está nesse item.
     in_paragraph, paragraph_indent = False, None
 
     def close_items(indent):
-        """A line with INDENT ends the list items with more content indent."""
+        """Uma linha com INDENT encerra os itens de lista com recuo de conteúdo maior."""
         while open_items and open_items[-1] > indent:
             open_items.pop()
 
@@ -1359,21 +1357,21 @@ def _dangling_conjunction_findings(text, filename):
                 and _indent_width(line) < fence_container):
             fence = None
         if _fence_ends_with_quote(fence, line):
-            # The quote of the fence ended: judge this line as any other line.
+            # A citação da cerca terminou: avalie esta linha como qualquer outra.
             fence = None
         if fence is None:
             fence_container = 0
-            # A line with less indent than the item that holds the block ends the item,
-            # and the block in it. GitHub still hides the text after an open comment up to
-            # "-->", as in the item loop below.
+            # Uma linha com menos recuo que o item que contém o bloco encerra o item,
+            # e o bloco nele. O GitHub ainda oculta o texto após um comentário aberto até
+            # "-->", como no laço de itens abaixo.
             if (html_block is not None and html_block is not HTML_COMMENT_END
                     and line.strip(" \t") and _indent_width(line) < html_container):
                 html_block = None
             open_block = html_block
             continues = (in_paragraph and paragraph_indent is not None
                          and _indent_width(line) >= paragraph_indent)
-            # A block starts at the indent of the list item that holds the line, not at
-            # the start of the line.
+            # Um bloco começa no recuo do item de lista que contém a linha, e não no
+            # início da linha.
             line_indent = _indent_width(line)
             block_indent = next((indent for indent in reversed(open_items)
                                  if indent <= line_indent), 0)
@@ -1383,11 +1381,11 @@ def _dangling_conjunction_findings(text, filename):
                 close_items(line_indent)
                 html_container = open_items[-1] if open_items else 0
                 html_shows = _block_shows_text(html_block, block_line)
-            # An HTML block holds literal text: no fence opens in it, and outside list items
-            # no list item starts in it. In a list item, the text that GitHub shows in the
-            # block is item text, so a list marker there starts an item, as before. The
-            # block stays open after that item, so a fence line in it is still text. The
-            # line that ends the block is in the block, so no item starts on it.
+            # Um bloco HTML contém texto literal: nenhuma cerca abre nele, e fora de itens de lista
+            # nenhum item de lista começa nele. Em um item de lista, o texto que o GitHub mostra no
+            # bloco é texto do item, então um marcador de lista ali inicia um item, como antes. O
+            # bloco continua aberto após esse item, então uma linha de cerca nele ainda é texto. A
+            # linha que encerra o bloco está no bloco, então nenhum item começa nela.
             if (in_html and open_block is not None and html_block is not None
                     and html_shows and html_container and LIST_ITEM_START.match(line)):
                 in_html = False
@@ -1406,22 +1404,22 @@ def _dangling_conjunction_findings(text, filename):
             continue
         start = LIST_ITEM_START.match(line)
         if not start:
-            # A blank line has only spaces and tabs: a no-break space is text. A line
-            # with only quote markers is blank in its quote.
+            # Uma linha em branco tem apenas espaços e tabulações: um espaço sem quebra é texto. Uma linha
+            # só com marcadores de citação é vazia na sua citação.
             depth, content = _strip_quotes(line.expandtabs(4))
-            # A setext underline in the container of the paragraph makes it a heading,
-            # so the paragraph ends. As a lazy line it is text (CommonMark 4.3).
+            # Um sublinhado setext no contêiner do parágrafo o transforma em cabeçalho,
+            # então o parágrafo termina. Como linha preguiçosa, é texto (CommonMark 4.3).
             underline = (in_paragraph and paragraph_indent is not None and not depth
                          and _indent_width(line) >= paragraph_indent
                          and SETEXT_UNDERLINE.match(content))
             text_line = (bool(content.strip(" \t")) and not NO_PARAGRAPH.match(content)
                          and not underline)
-            # A list marker with a tab after it starts an item on GitHub. The pass reads no
-            # item there, as before, but an HTML block after the marker line can be in that
-            # item, so its content indent goes on the stack, and the text of the line is a
-            # paragraph in the item. As a paragraph line, it starts an item only where a
-            # list item can interrupt the paragraph. After a fence on a marker line, a
-            # marker with nothing after it is such an item too (an empty item).
+            # Um marcador de lista seguido de tabulação inicia um item no GitHub. A passagem não lê
+            # item ali, como antes, mas um bloco HTML após a linha do marcador pode estar nesse
+            # item, então seu recuo de conteúdo vai para a pilha, e o texto da linha é um
+            # parágrafo no item. Como linha de parágrafo, inicia um item somente onde um
+            # item de lista pode interromper o parágrafo. Após uma cerca em linha de marcador, um
+            # marcador sem nada depois também é esse tipo de item (um item vazio).
             tab_item = (None if depth or underline or NO_PARAGRAPH.match(content)
                         else _tab_item(line) if marker_fences
                         else LIST_ITEM_START.match(line.expandtabs(4)))
@@ -1436,19 +1434,19 @@ def _dangling_conjunction_findings(text, filename):
                 paragraph_indent = None if depth else (open_items[-1] if open_items else 0)
             if tab_item:
                 close_items(len(tab_item.group("indent")))
-                # An empty item, or indented code after five or more columns, holds no
-                # paragraph, and the content starts one column after the marker.
+                # Um item vazio, ou código indentado após cinco ou mais colunas, não contém
+                # parágrafo, e o conteúdo começa uma coluna após o marcador.
                 no_paragraph = (len(tab_item.group("gap")) > 4
                                 or not tab_item.group("body").strip(" \t"))
                 paragraph_indent = (tab_item.end("marker") + 1 if no_paragraph
                                     else tab_item.start("body"))
-                # An empty item ends at a blank line after its marker (see below).
+                # Um item vazio termina em uma linha em branco após seu marcador (veja abaixo).
                 if (tab_item.group("body").strip(" \t")
                         or (index + 1 < len(lines) and lines[index + 1].strip(" \t"))):
                     open_items.append(paragraph_indent)
                 text_line = (text_line and not no_paragraph
                              and not NO_PARAGRAPH.match(tab_item.group("body")))
-                # An HTML block or a fence can start on the line of the marker, in the item.
+                # Um bloco HTML ou uma cerca pode começar na linha do marcador, no item.
                 if not no_paragraph and html_block is None:
                     tab_body = tab_item.group("body")
                     tab_fence = _fence_step(None, " " * paragraph_indent + tab_body)[1]
@@ -1465,47 +1463,47 @@ def _dangling_conjunction_findings(text, filename):
             index += 1
             continue
 
-        # A list item that starts with a number other than 1, and an empty list item,
-        # cannot interrupt a paragraph (CommonMark 5.2): GitHub reads the line as text of
-        # the paragraph. An empty "-" item there is a setext underline, so the paragraph
-        # ends. The pass still reads the lines of the item, but with no HTML block in them
-        # (they are paragraph text), and after the item the paragraph stays open in its
-        # container. The item is not open for later lines.
+        # Um item de lista que começa com um número diferente de 1, e um item de lista vazio,
+        # não pode interromper um parágrafo (CommonMark 5.2): o GitHub lê a linha como texto do
+        # parágrafo. Um item "-" vazio ali é um sublinhado setext, então o parágrafo
+        # termina. A passagem ainda lê as linhas do item, mas sem nenhum bloco HTML nelas
+        # (são texto de parágrafo), e após o item o parágrafo continua aberto em seu
+        # contêiner. O item não fica aberto para linhas seguintes.
         marker, body = start.group("marker"), start.group("body")
         outer_paragraph = (in_paragraph and paragraph_indent is not None
                            and _indent_width(line) >= paragraph_indent
                            and ((marker[:-1].isdigit() and marker[:-1].lstrip("0") != "1")
                                 or (not body.strip(" \t") and marker != "-")))
         outer_indent = paragraph_indent
-        # An empty "-" item there is a setext underline on GitHub: no item.
+        # Um item "-" vazio ali é um sublinhado setext no GitHub: nenhum item.
         underline = (in_paragraph and paragraph_indent is not None
                      and _indent_width(line) >= paragraph_indent
                      and marker == "-" and not body.strip(" \t"))
         close_items(len(start.group("indent")))
-        # After five or more spaces the text is indented code, and the content column
-        # is one space after the marker (CommonMark 5.2).
+        # Após cinco ou mais espaços, o texto é código indentado, e a coluna de conteúdo
+        # fica um espaço após o marcador (CommonMark 5.2).
         gap = len(start.group("gap"))
         if gap > 4 and body.strip(" \t"):
             gap = 1
         content_indent = len(start.group("indent")) + len(start.group("marker")) + gap
-        # A list marker in an open HTML block around the item is text of the block on
-        # GitHub, so the item is not open for later lines (see the item loop below).
-        # After five or more columns, or in an empty item, the content of the item starts
-        # one column after the marker (CommonMark 5.2), so an HTML block there is in it.
-        # A tab in the gap goes to the next tab stop. Indented code is no paragraph.
+        # Um marcador de lista em um bloco HTML aberto ao redor do item é texto do bloco no
+        # GitHub, então o item não fica aberto para linhas seguintes (veja o laço de itens abaixo).
+        # Após cinco ou mais colunas, ou em um item vazio, o conteúdo do item começa
+        # uma coluna após o marcador (CommonMark 5.2), então um bloco HTML ali está nele.
+        # Uma tabulação no intervalo vai até a próxima parada de tabulação. Código indentado não é parágrafo.
         expanded = LIST_ITEM_START.match(line.expandtabs(4))
-        # After five or more columns the body is no item text: it is indented code, or
-        # text of a paragraph outside list items. In an open HTML block, and in a
-        # paragraph of a list item, it is item text.
+        # Após cinco ou mais colunas, o corpo não é texto de item: é código indentado, ou
+        # texto de um parágrafo fora de itens de lista. Em um bloco HTML aberto, e em um
+        # parágrafo de item de lista, é texto do item.
         code_body = (len(expanded.group("gap")) > 4 and html_block is None
                      and not (outer_paragraph and outer_indent))
-        # After indented code, also with a tab in the gap, a line of the item can start an
-        # HTML block from one column after the marker (CommonMark 5.2), or None: from the
-        # content indent. A line with four or more columns more is indented code.
+        # Após código indentado, também com uma tabulação no intervalo, uma linha do item pode iniciar um
+        # bloco HTML a partir de uma coluna após o marcador (CommonMark 5.2), ou None: a partir do
+        # recuo de conteúdo. Uma linha com quatro ou mais colunas a mais é código indentado.
         html_column = expanded.end("marker") + 1 if code_body else None
-        # The content column of the item on GitHub, for a fence in the item (see the
-        # fence step below), or None. An empty item ends at a blank line after its marker,
-        # so it holds no later line.
+        # A coluna de conteúdo do item no GitHub, para uma cerca no item (veja a
+        # etapa da cerca abaixo), ou None. Um item vazio termina em uma linha em branco após seu marcador,
+        # então não contém linhas posteriores.
         fence_column = None
         if not outer_paragraph and not underline and html_block is None:
             item_indent = expanded.start("body")
@@ -1514,16 +1512,16 @@ def _dangling_conjunction_findings(text, filename):
             if body.strip(" \t") or (index + 1 < len(lines) and lines[index + 1].strip(" \t")):
                 open_items.append(item_indent)
                 fence_column = item_indent
-        # An HTML block can start on the line of the marker. It is in the item, and it
-        # ends when the item ends. After five or more spaces the text is indented code.
+        # Um bloco HTML pode começar na linha do marcador. Ele está no item, e
+        # termina quando o item termina. Após cinco ou mais espaços, o texto é código indentado.
         body_html, item_html, item_shows = False, None, False
-        # A fence can open on the line of the marker too. It is in the item, and it ends
-        # with the item at the latest.
+        # Uma cerca também pode abrir na linha do marcador. Ela está no item, e termina
+        # junto com o item, no máximo.
         body_fence = None
-        # In an open HTML block around the item, the body is text of that block.
+        # Em um bloco HTML aberto ao redor do item, o corpo é texto desse bloco.
         if html_block is None and not outer_paragraph and len(start.group("gap")) <= 4:
-            # After five or more columns (a tab goes to the next tab stop), the text is
-            # indented code, not a fence.
+            # Após cinco ou mais colunas (uma tabulação vai até a próxima parada), o texto é
+            # código indentado, não uma cerca.
             if not code_body:
                 body_fence = _fence_step(None, " " * content_indent + body)[1]
             marker_fences = marker_fences or body_fence is not None
@@ -1531,47 +1529,47 @@ def _dangling_conjunction_findings(text, filename):
                 body_html, item_html = _html_block_step(None, body, False)
                 item_shows = _block_shows_text(item_html, body)
             else:
-                # The item holds the fence from the column where its body starts, also
-                # after a tab in the gap, and it ends with the first line with less indent.
+                # O item contém a cerca a partir da coluna onde seu corpo começa, também
+                # após uma tabulação no intervalo, e termina com a primeira linha com menos recuo.
                 content_indent = expanded.start("body")
         item_paragraph = outer_paragraph or (bool(body.strip(" \t")) and not body_html
                                              and body_fence is None and not code_body
                                              and not NO_PARAGRAPH.match(body))
-        # A block of code or hidden text that stays open shows no item text (see below),
-        # and the line that opens a fence, or indented code after the marker, is no item
-        # text.
+        # Um bloco de código ou texto oculto que permanece aberto não mostra texto de item (veja abaixo),
+        # e a linha que abre uma cerca, ou código indentado após o marcador, não é texto de item
+        # texto.
         item_lines = ([] if (item_html and not item_shows) or body_fence or code_body
                       else [(index, body)])
         next_index = index + 1
-        # The fence of the item, and the content indent of the item (or of the nested
-        # item, see below) when the fence opened on the line of its marker (else 0).
+        # A cerca do item, e o recuo de conteúdo do item (ou do item aninhado
+        # item, veja abaixo) quando a cerca abriu na linha do seu marcador (senão 0).
         item_fence, fence_indent = body_fence, content_indent if body_fence else 0
-        # The content indent of the nested item that holds the open HTML block of the
-        # item (a list marker with a tab after it, see below), or None.
+        # O recuo de conteúdo do item aninhado que contém o bloco HTML aberto do
+        # item (um marcador de lista seguido de tabulação, veja abaixo), ou None.
         nested_indent = None
-        # The content column of a nested empty item, or of a nested item with indented
-        # code after its marker (see below), for a fence in it, or None.
+        # A coluna de conteúdo de um item aninhado vazio, ou de um item aninhado com
+        # código indentado após seu marcador (veja abaixo), para uma cerca nele, ou None.
         nested_fence = None
-        # A nested list that GitHub starts in this item (see below) is the last block of
-        # the item: the item holds no paragraph of its own, so an empty item or any number
-        # can start a nested item there. nested_code: the nested item holds no paragraph
-        # (it is empty, or it holds indented code), so no lazy line continues it.
+        # Uma lista aninhada que o GitHub inicia neste item (veja abaixo) é o último bloco do
+        # item: o item não tem parágrafo próprio, então um item vazio ou qualquer número
+        # pode iniciar um item aninhado ali. nested_code: o item aninhado não tem parágrafo
+        # (está vazio, ou contém código indentado), então nenhuma linha preguiçosa o continua.
         nested_list = nested_code = False
         while next_index < len(lines):
             candidate = lines[next_index]
-            # An open HTML block around this item (a list marker in it started the item,
-            # see above) goes on over the lines of the item, as raw item text, up to a
-            # blank line, its end pattern or a line with less indent than its container.
+            # Um bloco HTML aberto ao redor deste item (um marcador de lista nele iniciou o item,
+            # veja acima) continua sobre as linhas do item, como texto bruto do item, até uma
+            # linha em branco, seu padrão de fim ou uma linha com menos recuo que seu contêiner.
             if html_block is not None:
                 if candidate.strip(" \t") and _indent_width(candidate) < html_container:
                     html_block = None
                 else:
                     in_outer_html, html_block = _html_block_step(html_block, candidate, False)
                     if html_block is None:
-                        # The block ended. GitHub reads the next lines in its container.
+                        # O bloco terminou. O GitHub lê as próximas linhas em seu contêiner.
                         content_indent = html_container
                     if in_outer_html:
-                        # The line that ends the block is in it, also after a list marker.
+                        # A linha que encerra o bloco está nele, também após um marcador de lista.
                         if (html_block is not None
                                 and not _is_list_continuation(candidate, content_indent)):
                             break
@@ -1580,19 +1578,19 @@ def _dangling_conjunction_findings(text, filename):
                         next_index += 1
                         continue
             if _fence_ends_with_quote(item_fence, candidate):
-                # The quote of the fence ended: judge this line as any other line.
+                # A citação da cerca terminou: avalie esta linha como qualquer outra.
                 item_fence = None
             if nested_list and candidate.strip(" \t"):
                 column = nested_indent if nested_indent is not None else nested_fence
                 if column is not None and _indent_width(candidate) >= column:
-                    # A line of the nested item: indented code goes on, text is a paragraph.
+                    # Uma linha do item aninhado: código indentado continua, texto é parágrafo.
                     if nested_fence is not None and nested_code:
                         nested_code = _indent_width(candidate) >= nested_fence + 4
                 elif not _tab_item(candidate):
-                    # A line outside the nested item ends the nested list, unless it goes
-                    # on with the paragraph of the nested item (a lazy line) or starts the
-                    # next nested item. The line is in this item, not in a paragraph, so
-                    # any block starts there, also an HTML block of type 7.
+                    # Uma linha fora do item aninhado encerra a lista aninhada, a menos que continue
+                    # o parágrafo do item aninhado (uma linha preguiçosa) ou inicie o
+                    # próximo item aninhado. A linha está neste item, não em um parágrafo, então
+                    # qualquer bloco começa ali, inclusive um bloco HTML do tipo 7.
                     text = (" " * max(0, _indent_width(candidate) - content_indent)
                             + candidate.lstrip(" \t"))
                     nested_list = (item_paragraph and not nested_code
@@ -1600,8 +1598,8 @@ def _dangling_conjunction_findings(text, filename):
                                    and not text.lstrip(" ").startswith(">")
                                    and not _fence_step(None, text)[0]
                                    and not _html_block_step(None, text, False)[0])
-            # A line with less indent than the nested item (see below) ends that item, and
-            # the HTML block in it. GitHub still hides an open comment up to "-->".
+            # Uma linha com menos recuo que o item aninhado (veja abaixo) encerra esse item, e
+            # o bloco HTML nele. O GitHub ainda oculta um comentário aberto até "-->".
             if (nested_indent is not None and candidate.strip(" \t")
                     and _indent_width(candidate) < nested_indent):
                 nested_indent = None
@@ -1610,18 +1608,18 @@ def _dangling_conjunction_findings(text, filename):
             if (nested_fence is not None and candidate.strip(" \t")
                     and _indent_width(candidate) < nested_fence):
                 nested_fence = None
-            # A fence from the line of a marker ends with its item at the latest.
+            # Uma cerca a partir da linha de um marcador termina junto com seu item, no máximo.
             if (item_fence is not None and fence_indent and candidate.strip(" \t")
                     and _indent_width(candidate) < fence_indent):
                 item_fence, fence_indent = None, 0
             if item_html is HTML_COMMENT_END:
-                # GitHub hides the text from "<!--" up to "-->", also over the end of the
-                # item and over the next items. The text after "-->" joins this item. No
-                # item, block or fence starts in the comment.
+                # O GitHub oculta o texto desde "<!--" até "-->", também sobre o fim do
+                # item e sobre os próximos itens. O texto após "-->" passa a fazer parte deste item. Nenhum
+                # item, bloco ou cerca começa no comentário.
                 end = HTML_COMMENT_END.search(candidate)
                 if end:
                     item_html = None
-                    # spaces keep the columns
+                    # espaços mantêm as colunas
                     item_lines.append((next_index, " " * end.end() + candidate[end.end():]))
                 item_paragraph = False
                 next_index += 1
@@ -1629,24 +1627,24 @@ def _dangling_conjunction_findings(text, filename):
             in_html = hidden = False
             if item_fence is None and not outer_paragraph:
                 if candidate.strip() and _indent_width(candidate) < content_indent:
-                    item_html = None  # the line ends the item, and the HTML block in it
+                    item_html = None  # a linha encerra o item, e o bloco HTML nele
                 else:
-                    # The item holds its lines from the content indent on, and the nested
-                    # item from its content indent on.
+                    # O item contém suas linhas a partir do recuo de conteúdo, e o
+                    # item aninhado a partir do seu recuo de conteúdo.
                     open_block = item_html
                     rest = candidate.expandtabs(4)[nested_indent or html_column or content_indent:]
                     line_paragraph = item_paragraph
-                    # A list marker with a tab after it starts no item for the pass, as
-                    # before: its line is a line of this item. On GitHub it starts a nested
-                    # item, and an HTML block can start on its line, in that item (as in the
-                    # text branch above). A number other than 1 cannot interrupt the paragraph.
-                    # An empty item (also with nothing after the marker), and an item with
-                    # indented code after five or more columns, hold their lines from one
-                    # column after the marker on GitHub. The pass keeps that column only for
-                    # a fence in the item (see the fence step below). An empty item cannot
-                    # interrupt the paragraph either (an empty "-" is a setext underline), and
-                    # it ends at a blank line after its marker. After a nested item, the
-                    # paragraph is that of the nested item (see nested_list above).
+                    # Um marcador de lista seguido de tabulação não inicia item para a passagem, como
+                    # antes: sua linha é uma linha deste item. No GitHub ele inicia um item aninhado,
+                    # e um bloco HTML pode começar em sua linha, nesse item (como no
+                    # ramo de texto acima). Um número diferente de 1 não pode interromper o parágrafo.
+                    # Um item vazio (também sem nada após o marcador), e um item com
+                    # código indentado após cinco ou mais colunas, mantêm suas linhas a partir de uma
+                    # coluna após o marcador no GitHub. A passagem mantém essa coluna somente para
+                    # uma cerca no item (veja a etapa da cerca abaixo). Um item vazio não pode
+                    # interromper o parágrafo também (um "-" vazio é um sublinhado setext), e
+                    # termina em uma linha em branco após seu marcador. Após um item aninhado, o
+                    # parágrafo é o do item aninhado (veja nested_list acima).
                     nested = (None if open_block is not None or LIST_ITEM_START.match(candidate)
                               else _tab_item(candidate))
                     empty = nested is not None and not nested.group("body").strip(" \t")
@@ -1675,37 +1673,37 @@ def _dangling_conjunction_findings(text, filename):
                     in_html, item_html = _html_block_step(open_block, rest, line_paragraph)
                     if in_html and open_block is None:
                         item_shows = _block_shows_text(item_html, rest)
-                    # A <pre> block holds code, and GitHub hides a comment and a "<?", "<!X"
-                    # or CDATA block. As in a fence, the lines of such a block, from its
-                    # first line up to its last line, are no item text, and no list item
-                    # starts there. The last line can show text after the end of the block.
-                    # (An open end pattern is not None or False.)
+                    # Um bloco <pre> contém código, e o GitHub oculta um comentário e um bloco "<?", "<!X"
+                    # ou CDATA. Como em uma cerca, as linhas desse bloco, desde sua
+                    # primeira linha até a última, não são texto de item, e nenhum item de lista
+                    # começa ali. A última linha pode mostrar texto após o fim do bloco.
+                    # (Um padrão de fim aberto não é None nem False.)
                     hidden = bool(item_html) and not item_shows
             if hidden:
                 item_paragraph = False
                 next_index += 1
                 continue
-            # A line outside the item ends it, also when it opens a fence. The line that ends
-            # an HTML block of the item is in the block, also after a list marker.
+            # Uma linha fora do item o encerra, também quando abre uma cerca. A linha que encerra
+            # um bloco HTML do item está no bloco, também após um marcador de lista.
             if (item_fence is None and not _is_list_continuation(candidate, content_indent)
                     and not (in_html and item_html is None)):
                 break
-            # Fence delimiters are state markers, not meaningful item lines.
-            # In an HTML block, a fence line is text.
+            # Delimitadores de cerca são marcadores de estado, não linhas de item relevantes.
+            # Em um bloco HTML, uma linha de cerca é texto.
             if not in_html:
                 is_fence, item_fence = _fence_step(item_fence, candidate)
                 if item_fence is None:
                     fence_indent = 0
                 elif is_fence and marker_fences and not outer_paragraph:
-                    # After a fence on a marker line, a fence ends with its item (see above).
+                    # Após uma cerca em linha de marcador, uma cerca termina junto com seu item (veja acima).
                     fence_indent = nested_indent if nested_indent is not None else content_indent
-                    # On GitHub the item holds its lines from its content column on: one column
-                    # after the marker in an empty item or after indented code, and after a tab
-                    # in the gap at the next tab stop. A fence line from that column on, with
-                    # less than four columns more indent, is a fence of the item there. A fence
-                    # line with less indent ends the item, and the fence opens after it.
-                    # In such a nested item, empty or with indented code, the column is that
-                    # of the nested item (see above).
+                    # No GitHub, o item contém suas linhas a partir de sua coluna de conteúdo: uma coluna
+                    # após o marcador em um item vazio ou após código indentado, e após uma tabulação
+                    # no intervalo, na próxima parada de tabulação. Uma linha de cerca a partir dessa coluna, com
+                    # menos de quatro colunas a mais de recuo, é cerca do item ali. Uma cerca
+                    # com menos recuo encerra o item, e a cerca abre depois dele.
+                    # Em tal item aninhado, vazio ou com código indentado, a coluna é a
+                    # do item aninhado (veja acima).
                     item_column = fence_column if nested_fence is None else nested_fence
                     if nested_indent is None and item_column is not None:
                         if item_column <= _indent_width(candidate) < item_column + 4:
@@ -1722,20 +1720,20 @@ def _dangling_conjunction_findings(text, filename):
                               and not NO_PARAGRAPH.match(
                                   candidate.expandtabs(4)[nested_indent or content_indent:]))
             next_index += 1
-        # A list marker in a block of the item whose text GitHub shows ends the item, as
-        # before, but on GitHub the block goes on. Hand it on, so that the lines after the
-        # next item are still in it.
+        # Um marcador de lista em um bloco do item cujo texto o GitHub mostra encerra o item, como
+        # antes, mas no GitHub o bloco continua. Repasse-o, para que as linhas após o
+        # próximo item ainda estejam nele.
         if (item_html is not None and next_index < len(lines)
                 and LIST_ITEM_START.match(lines[next_index])
                 and _indent_width(lines[next_index]) >= content_indent):
             html_block, html_container, html_shows = item_html, content_indent, item_shows
-        # The line after the item can continue the last paragraph of the item.
+        # A linha após o item pode continuar o último parágrafo do item.
         in_paragraph = item_paragraph
         paragraph_indent = outer_indent if outer_paragraph else content_indent
 
         meaningful = []
         for line_index, item_line in item_lines:
-            # Preserve code spans as neutral operands while ignoring their contents.
+            # Preserva os trechos de código como operandos neutros, ignorando seu conteúdo.
             cleaned = INLINE_CODE.sub(" CODE ", item_line).strip()
             if cleaned:
                 meaningful.append((line_index, cleaned))
@@ -1772,27 +1770,27 @@ def _dangling_conjunction_findings(text, filename):
     return findings
 
 
-# A line of YAML front matter: a key, a list item, an indented line, or a comment.
-# A key is quoted, or a plain word that starts with no YAML indicator; ": "
-# or ":" at the end of the line ends it. A plain key with a space is valid
-# YAML, but prose such as "Step 1: run it" looks the same, so it is Markdown.
+# Uma linha de front matter YAML: uma chave, um item de lista, uma linha indentada ou um comentário.
+# Uma chave é citada, ou uma palavra simples que não começa com indicador YAML; ": "
+# ou ":" no fim da linha a encerra. Uma chave simples com espaço é válida
+# em YAML, mas prosa como "Step 1: run it" parece igual, então é Markdown.
 _YAML_KEY = (r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#'"\[\]{},&*!|>%@`-]\S*?)"""
              r"[ \t]*:(?:[ \t]|$)")
 FRONT_MATTER_KEY = re.compile(_YAML_KEY)
 FRONT_MATTER_LINE = re.compile(_YAML_KEY + r"|-(?:[ \t]|$)|[ \t]+\S|#")
-# The key "description", plain or in quotes.
+# A chave "description", simples ou entre aspas.
 DESCRIPTION_KEY = re.compile(r"""(?:description|"description"|'description')[ \t]*:(?:[ \t]+|$)""")
-# A block scalar indicator ("|", ">-", "|2+"), with an optional comment.
+# Um indicador de escalar em bloco ("|", ">-", "|2+"), com um comentário opcional.
 BLOCK_SCALAR = re.compile(r"[|>][1-9+-]{0,2}(?:[ \t]+#.*)?")
-# A YAML comment in a plain scalar: "#" at the start or after a space or tab.
+# Um comentário YAML em um escalar simples: "#" no início ou após um espaço ou tabulação.
 YAML_COMMENT = re.compile(r"(?:^|[ \t])#")
 
 
 def _closing_quote(text, quote):
-    """Return the index of the QUOTE that closes a quoted YAML scalar in TEXT, or None.
+    """Retorna o índice da QUOTE que fecha um escalar YAML citado em TEXT, ou None.
 
-    In single quotes, '' is a quote. In double quotes, a backslash escapes the
-    next character.
+    Em aspas simples, '' é uma aspa. Em aspas duplas, uma barra invertida escapa o
+    próximo caractere.
     """
     pos = 0
     while pos < len(text):
@@ -1809,19 +1807,19 @@ def _closing_quote(text, quote):
 
 
 def _scalar_pieces(value, parts):
-    """Return the prose pieces of a YAML scalar as (line index, column, text).
+    """Retorna as partes de prosa de um escalar YAML como (índice da linha, coluna, texto).
 
-    VALUE is the text after the key. PARTS are the lines of the scalar with
-    their line index and the column of their text, the key line first when
-    VALUE is not empty. A block scalar ("|", ">-") keeps each later line up to
-    one with less indent than its first, also a "#". A quoted scalar ends at
-    its closing quote. A plain scalar ends at a comment. A comment after the
-    scalar is not prose.
+    VALUE é o texto após a chave. PARTS são as linhas do escalar com
+    seu índice de linha e a coluna de seu texto, a linha da chave primeiro quando
+    VALUE não está vazio. Um escalar em bloco ("|", ">-") mantém cada linha posterior até
+    uma com menos recuo que a primeira, também um "#". Um escalar citado termina em
+    sua aspa de fechamento. Um escalar simples termina em um comentário. Um comentário após o
+    escalar não é prosa.
     """
     pieces = []
     if BLOCK_SCALAR.fullmatch(value):
-        # The first line sets the indent. A line with less indent, such as a
-        # comment, ends the scalar.
+        # A primeira linha define o recuo. Uma linha com menos recuo, como um
+        # comentário, encerra o escalar.
         for piece in parts[1:]:
             if piece[1] < parts[1][1]:
                 break
@@ -1844,15 +1842,15 @@ def _scalar_pieces(value, parts):
 
 
 def _front_matter(text):
-    """Find a leading YAML front-matter block.
+    """Encontra um bloco inicial de front matter YAML.
 
-    Return (text, description): TEXT with the block blanked, so line numbers
-    stay true, and the value of its "description:" key as (line index,
-    column, text) pieces. The block counts only when its first line that is
-    not a comment is a key, and every line is a key, a list item, an indented
-    line, a comment or a blank line. Else it is Markdown: a thematic break,
-    prose and a second thematic break. Only the description is prose, because
-    agents act on it.
+    Retorna (text, description): TEXT com o bloco apagado, para que os números de linha
+    continuem corretos, e o valor de sua chave "description:" como partes (índice da linha,
+    coluna, texto). O bloco só conta quando sua primeira linha que não é
+    comentário é uma chave, e toda linha é uma chave, um item de lista, uma
+    linha indentada, um comentário ou uma linha em branco. Caso contrário é Markdown: uma quebra
+    temática, prosa e uma segunda quebra temática. Só a description é prosa, porque
+    os agentes agem com base nela.
     """
     lines = text.splitlines()
     if not lines or lines[0].rstrip() != "---":
@@ -1868,8 +1866,8 @@ def _front_matter(text):
             or not all(FRONT_MATTER_LINE.match(line) for line in body)):
         return text, []
     pieces = []
-    # "description" in quotes is the same key. The first key counts: a later line that
-    # starts with the key can be in a quoted value that goes on over lines.
+    # "description" entre aspas é a mesma chave. A primeira chave conta: uma linha posterior que
+    # começa com a chave pode estar em um valor entre aspas que continua por várias linhas.
     for index in range(1, end):
         key = DESCRIPTION_KEY.match(lines[index])
         if key:
@@ -1898,39 +1896,39 @@ def lint(text, filename="<stdin>"):
     html_block = None
     html_depth = 0
     in_paragraph = False
-    # content indent of the open list item, so its indented lines are not code
+    # recuo de conteúdo do item de lista aberto, então suas linhas indentadas não são código
     list_indent = 0
-    # content indents of the items that contain the open item
+    # recuos de conteúdo dos itens que contêm o item aberto
     list_stack = []
-    # content indent of the list item that holds the open fence, or 0
+    # recuo de conteúdo do item de lista que contém a cerca aberta, ou 0
     fence_item_indent = 0
-    # backtick run length of a code span that is open across lines, or 0
+    # comprimento da sequência de crases de um trecho de código aberto entre linhas, ou 0
     open_span = 0
     paragraph_depth = 0
-    # (line number, column) where a link from an earlier line ends, or None
+    # (número da linha, coluna) onde um link de uma linha anterior termina, ou None
     link_end = None
     html_containers = []
     lines = text.splitlines()
     table_cells = _markdown_table_cells(lines)
-    # first occurrence of each synonym-group member: (group_idx, base) -> (line, col, match)
+    # primeira ocorrência de cada membro de grupo de sinônimos: (group_idx, base) -> (linha, col, match)
     seen_synonyms = {}
-    # consecutive prose lines form one block, so wrapped sentences count once
+    # linhas de prosa consecutivas formam um bloco, então frases quebradas são contadas uma vez
     block = []
-    blocks = []  # the blocks, read after the last line
-    # the paragraph of the current line, where GitHub reads the emphasis runs
+    blocks = []  # os blocos, lidos após a última linha
+    # o parágrafo da linha atual, onde o GitHub lê as sequências de ênfase
     paragraph = 0
-    # A line of the open list item starts an HTML block, a heading, a
-    # thematic break or a block quote. GitHub ends the list at the next line
-    # with less indent, and the main loop can read that line as text of the
-    # item or as a line of the same quote. Or the main loop ends the list at an
-    # indented line that GitHub keeps in an item.
+    # Uma linha do item de lista aberto inicia um bloco HTML, um cabeçalho, uma
+    # quebra temática ou uma citação. O GitHub encerra a lista na próxima linha
+    # com menos recuo, e o laço principal pode ler essa linha como texto do
+    # item ou como linha da mesma citação. Ou o laço principal encerra a lista em uma
+    # linha indentada que o GitHub mantém em um item.
     unsure_list = False
-    list_depth = 0  # the quote depth of the open list item
-    unquoted = ""  # the line before, after its quote prefix
+    list_depth = 0  # o nível de citação do item de lista aberto
+    unquoted = ""  # a linha anterior, após seu prefixo de citação
     in_quote = False
     after_boundary = True
 
-    # the end index and backtick run index of the paragraph that holds the current line
+    # o índice final e o índice da sequência de crases do parágrafo que contém a linha atual
     span_end, span_runs = -1, {}
 
     def flush():
@@ -1944,7 +1942,7 @@ def lint(text, filename="<stdin>"):
         words_total += len(line.split())
         for rule_id, level, pattern, msg in RULES:
             for m in pattern.finditer(line):
-                # the modal may end the line before: "may" / "have failed"
+                # o modal pode terminar a linha anterior: "may" / "have failed"
                 before = (block[-1][2] + " " if block else "") + line[skip:m.start()]
                 if rule_id == "present-perfect" and MODAL_PERFECT_PREFIX.search(before):
                     continue
@@ -1952,7 +1950,7 @@ def lint(text, filename="<stdin>"):
                                  "col": source_column + m.start() + 1,
                                  "rule": rule_id, "level": level,
                                  "match": m.group(0), "message": msg})
-        # Blank file names with spaces of the same length, so columns stay true.
+        # Substitui nomes de arquivo com espaços por espaços do mesmo tamanho, para que as colunas continuem corretas.
         named = FILE_NAME.sub(lambda found: " " * len(found.group(0)), line)
         for gi, group in enumerate(SYNONYM_GROUPS):
             for base in group:
@@ -1963,25 +1961,25 @@ def lint(text, filename="<stdin>"):
                     seen_synonyms[(gi, base)] = (
                         lineno, source_column + m.start() + 1, m.group(0)
                     )
-        # This flag affects sentence blocks only; rule checks still scan the line.
+        # Este sinalizador afeta apenas blocos de frases; as verificações de regra ainda leem a linha.
         if add_to_block and line[skip:].strip():
             block.append((lineno, source_column + skip, line[skip:],
                           _emphasis_view(segment, line, hidden)[skip:], paragraph, wraps, unsure))
 
-    # The description in the front matter is one paragraph of prose.
+    # A description no front matter é um único parágrafo de prosa.
     span = 0
     values = [piece[2] for piece in description]
-    last_piece = {}  # the last piece with a run of each length
+    last_piece = {}  # a última parte com uma sequência de cada tamanho
     for piece_index, piece_value in enumerate(values):
         for m in BACKTICK_RUN.finditer(piece_value):
             last_piece[len(m.group())] = piece_index
-    piece_end = None  # (piece, column) where a link from an earlier piece ends
+    piece_end = None  # (parte, coluna) onde um link de uma parte anterior termina
     piece_brackets = [[], 0]
-    piece_depth = 0  # the "[" marks still open, for the GFM autolinks
+    piece_depth = 0  # as marcas "[" ainda abertas, para os autolinks do GFM
     for position, (index, column, value) in enumerate(description):
         skip = 0
         if piece_end and piece_end[0] > position:
-            skip = len(value)  # the whole piece is in the title of a link
+            skip = len(value)  # a parte inteira está no título de um link
         elif piece_end and piece_end[0] == position:
             skip = piece_end[1]
         carry, hidden = [], []
@@ -1994,13 +1992,13 @@ def lint(text, filename="<stdin>"):
         line = _mask_non_prose(masked, hidden)
         known = len(hidden)
         piece_depth = _gfm_autolinks(value, line, 0, piece_depth, hidden)
-        # A link is no prose: its ";" and its words are not checked.
+        # Um link não é prosa: seu ";" e suas palavras não são verificados.
         line = _fill(line, hidden[known:])
         check(index + 1, value, column, line, 0, False, hidden=hidden,
               wraps=_html_item_wraps(value, line, hidden, 0))
     flush()
     def closes_later(run):
-        """True when a run of length RUN closes a span on a later line of this paragraph."""
+        """Verdadeiro quando uma sequência de comprimento RUN fecha um trecho em uma linha posterior deste parágrafo."""
         nonlocal span_end, span_runs
         if not in_paragraph:
             return False
@@ -2015,42 +2013,42 @@ def lint(text, filename="<stdin>"):
         if new_paragraph:
             paragraph += 1
             open_span = 0
-            open_brackets = [[], 0]  # the "[" marks that can open link text
-            link_depth = 0  # the "[" marks still open, for the GFM autolinks
+            open_brackets = [[], 0]  # as marcas "[" que podem abrir texto de link
+            link_depth = 0  # as marcas "[" ainda abertas, para os autolinks do GFM
         if _fence_ends_with_quote(fence, raw_line):
-            # The quote that holds the fence ended: judge this line as any other line.
-            # A list item that holds the fence was in that quote, so it ended too.
+            # A citação que contém a cerca terminou: avalie esta linha como qualquer outra.
+            # Um item de lista que contém a cerca estava nessa citação, então também terminou.
             if fence_item_indent and fence[1] > 0:
                 list_indent, list_stack = 0, []
             fence = None
         elif fence is not None and fence_item_indent:
-            # A fence in a list item ends where the item ends: at a line with text
-            # and less indent than the content of the item (#74).
+            # Uma cerca em um item de lista termina onde o item termina: em uma linha com texto
+            # e menos recuo que o conteúdo do item (#74).
             fence_rest = _strip_quotes(raw_line.expandtabs(4), fence[1])[1]
             if fence_rest.strip() and _indent_width(fence_rest) < fence_item_indent:
                 fence = None
         in_html = False
         if fence is None:
-            # An HTML block can sit in a block quote. It ends when its quote ends. An
-            # open block strips only its own ">" levels: a deeper ">" is its text.
+            # Um bloco HTML pode estar em um bloco de citação. Termina quando sua citação termina. Um
+            # bloco aberto remove somente seus próprios níveis ">": um ">" mais profundo é seu texto.
             if html_block is not None:
                 line_depth, line_unquoted = _strip_quotes(raw_line.expandtabs(4), html_depth)
                 if line_depth < html_depth:
                     html_block = None
             if html_block is None:
                 line_depth, line_unquoted = _strip_quotes(raw_line.expandtabs(4))
-            # A deeper quote starts a block quote, which a paragraph outside it does not continue.
+            # Uma citação mais profunda inicia um bloco de citação, que um parágrafo fora dele não continua.
             continues = in_paragraph and line_depth <= paragraph_depth
             was_html = html_block is not None
             in_html, html_block = _html_block_step(html_block, line_unquoted, continues)
             if in_html and not was_html:
                 html_depth = line_depth
         if in_html:
-            # An HTML block holds literal text until it ends, so no fence opens in it.
+            # Um bloco HTML contém texto literal até terminar, então nenhuma cerca abre nele.
             is_fence = False
         else:
-            # A fence may open on the line of a list marker. Blank that marker
-            # for this call only, so the rest of the line is still a list item.
+            # Uma cerca pode abrir na linha de um marcador de lista. Apaga esse marcador
+            # somente nesta chamada, para que o restante da linha ainda seja um item de lista.
             fence_line = raw_line
             if fence is None:
                 in_open_paragraph = (in_paragraph
@@ -2060,17 +2058,17 @@ def lint(text, filename="<stdin>"):
             fence_depth, fence_rest = _strip_quotes(fence_line.expandtabs(4))
             if (not was_open and fence_line == raw_line
                     and _indent_width(fence_rest) >= (list_indent if fence_depth == list_depth else 0) + 4):
-                # Four columns past the item content, a fence line is no fence: it is
-                # indented code, or paragraph text that may end a code span ("2. ```"
-                # before it).
+                # A quatro colunas além do conteúdo do item, uma linha de cerca não é cerca: é
+                # código indentado, ou texto de parágrafo que pode encerrar um trecho de código ("2. ```"
+                # antes dele).
                 is_fence = False
             else:
                 is_fence, fence = _fence_step(fence, fence_line)
             if fence is not None and not was_open:
                 fence_item_indent = _fence_item_indent(fence_line, raw_line, fence, list_indent, list_depth)
                 if fence_line != raw_line:
-                    # The fence line is skipped below, so open its list item here:
-                    # the text after the fence is in that item, not indented code.
+                    # A linha da cerca é ignorada abaixo, então abra aqui o item de lista dela:
+                    # o texto após a cerca está nesse item, não é código indentado.
                     marker_indent = _indent_width(_strip_quotes(raw_line.expandtabs(4), fence[1])[1])
                     if list_indent and marker_indent >= list_indent:
                         list_stack.append(list_indent)
@@ -2078,13 +2076,13 @@ def lint(text, filename="<stdin>"):
                         while list_stack and list_stack[-1] >= fence_item_indent:
                             list_stack.pop()
                     list_indent, list_depth = fence_item_indent, fence[1]
-        after_blank = not unquoted.strip()  # the line before is blank or a quote marker only
-        # A paragraph is open after a line of text that no other block takes.
-        # The paragraph state reads the line after its quote prefix, so a line with only
-        # quote markers is blank inside its quote.
+        after_blank = not unquoted.strip()  # a linha anterior está em branco ou só tem marcador de citação
+        # Um parágrafo fica aberto após uma linha de texto que nenhum outro bloco ocupa.
+        # O estado do parágrafo lê a linha após seu prefixo de citação, então uma linha só com
+        # marcadores de citação é vazia dentro da sua citação.
         depth, unquoted = _strip_quotes(raw_line.expandtabs(4))
         prev_depth = paragraph_depth
-        # an underline left of the open item's content is a lazy line, not an underline
+        # um sublinhado à esquerda do conteúdo do item aberto é uma linha preguiçosa, não um sublinhado
         underline = (in_paragraph and depth == paragraph_depth
                      and _indent_width(unquoted) >= list_indent
                      and SETEXT_UNDERLINE.match(unquoted))
@@ -2096,23 +2094,23 @@ def lint(text, filename="<stdin>"):
               or (depth < paragraph_depth
                   and _breaks_paragraph(paragraph_depth, raw_line, list_indent))):
             paragraph_depth = depth
-        # A lazy line with fewer ">" keeps the depth of the paragraph. A list item
-        # with fewer ">" is no lazy line: it ends the quote and starts a paragraph.
+        # Uma linha preguiçosa com menos ">" mantém o nível do parágrafo. Um item de lista
+        # com menos ">" não é linha preguiçosa: encerra a citação e inicia um parágrafo.
         if is_fence:
             flush()
-            # A fence inside a quote does not start the quote: an alert marker after it is text.
+            # Uma cerca dentro de uma citação não inicia a citação: um marcador de alerta após ela é texto.
             after_boundary = _strip_quotes(raw_line)[0] == 0
             continue
         if fence:
             continue
-        # CommonMark 4.4: an indented code block. It cannot interrupt a paragraph.
+        # CommonMark 4.4: um bloco de código indentado. Não pode interromper um parágrafo.
         rest = _strip_quotes(raw_line.expandtabs(4))[1]
         indent = _indent_width(rest)
-        # The indent at the quote depth of the list: it is before a deeper ">".
+        # O recuo no nível de citação da lista: está antes de um ">" mais profundo.
         lead = _indent_width(_strip_quotes(raw_line.expandtabs(4), list_depth)[1])
         if unsure_list and not list_indent and after_blank and rest.strip() and not lead:
-            unsure_list = False  # after a blank line, a line without indent is in no item
-        # The line that ends the list is unsure too, unless a blank line ends it.
+            unsure_list = False  # após uma linha em branco, uma linha sem recuo não está em nenhum item
+        # A linha que encerra a lista também é incerta, a menos que uma linha em branco a encerre.
         unsure = unsure_list and not after_blank
         if rest.strip() and not in_html:
             if indent >= list_indent + 4:
@@ -2120,18 +2118,18 @@ def lint(text, filename="<stdin>"):
                     in_paragraph = False
                     continue
             else:
-                # An item line sets the content indent also after a text line or
-                # in a tight list. A lazy line does not end the item.
+                # Uma linha de item define o recuo de conteúdo também após uma linha de texto ou
+                # em uma lista apertada. Uma linha preguiçosa não encerra o item.
                 item = _list_item(rest, list_indent, was_paragraph and depth == prev_depth)
                 if item:
                     new_indent = len(item.group(0)) if item.group(3) else len(item.group(0)) + 1
                     code_first = len(item.group(3)) > 4 and rest[item.end():].strip()
                     if code_first:
-                        # More than four spaces after the marker: the content starts one
-                        # column after it, and the first line is indented code (CommonMark 5.2).
+                        # Mais de quatro espaços após o marcador: o conteúdo começa uma
+                        # coluna depois dele, e a primeira linha é código indentado (CommonMark 5.2).
                         new_indent = len(item.group(1)) + len(item.group(2)) + 1
-                    # A child item starts at the content indent of the open item or
-                    # deeper. A sibling with a wider marker ("9." then "10.") is no child.
+                    # Um item filho começa no recuo de conteúdo do item aberto ou
+                    # mais profundo. Um irmão com marcador mais largo ("9." depois "10.") não é filho.
                     if list_indent and len(item.group(1)) >= list_indent:
                         list_stack.append(list_indent)
                     else:
@@ -2143,10 +2141,10 @@ def lint(text, filename="<stdin>"):
                         in_paragraph = False
                         continue
                 elif indent < list_indent and not (was_paragraph and in_paragraph and depth <= prev_depth):
-                    # A line back at a parent item's indent returns to that item.
-                    # A quote in the item has no indent after its ">", but LEAD
-                    # is the indent before that quote, so the item stays open.
-                    # Only a lazy text line keeps the item open without this pop.
+                    # Uma linha de volta ao recuo de um item pai retorna a esse item.
+                    # Uma citação no item não tem recuo após seu ">", mas LEAD
+                    # é o recuo antes dessa citação, então o item continua aberto.
+                    # Somente uma linha de texto preguiçosa mantém o item aberto sem esse desempilhamento.
                     while list_indent and indent < list_indent and list_stack:
                         list_indent = list_stack.pop()
                     if indent < list_indent and lead < list_indent:
@@ -2154,7 +2152,7 @@ def lint(text, filename="<stdin>"):
                         list_stack.clear()
                         unsure_list = lead > 0
                     if indent >= list_indent + 4 and not was_paragraph:
-                        # Back out of the item, the line is indented code.
+                        # Ao sair do item, a linha é código indentado.
                         in_paragraph = False
                         continue
         item_text = rest[ITEM_PREFIX.match(rest).end():]
@@ -2176,13 +2174,13 @@ def lint(text, filename="<stdin>"):
         is_table = (lineno - 1) in table_cells
         quote = BLOCKQUOTE_PREFIX.match(raw_line)
         is_quote = bool(quote)
-        # judge block boundaries on the text inside any blockquote prefix
+        # avalia os limites de bloco sobre o texto dentro de qualquer prefixo de citação
         content = raw_line[quote.end():] if quote else raw_line
-        # a GitHub alert marker is a label that stands alone, as a heading does.
-        # Accept it only in an unindented quote of one level after a blank line,
-        # a fence, or at the start of the text. Elsewhere a list item or a lazy
-        # continuation line can hold the quote, and GitHub shows the marker as
-        # text. Markers inside HTML containers are also plain text.
+        # um marcador de alerta do GitHub é um rótulo que fica sozinho, como um cabeçalho.
+        # Aceite-o somente em uma citação sem recuo de um nível, após uma linha em branco,
+        # uma cerca, ou no início do texto. Em outros lugares, um item de lista ou uma
+        # linha de continuação preguiçosa pode conter a citação, e o GitHub mostra o marcador como
+        # texto. Marcadores dentro de contêineres HTML também são texto simples.
         alert = (not html_containers and raw_line.startswith(">") and after_boundary
                  and quote.group().count(">") == 1
                  and GITHUB_ALERT.fullmatch(content.strip()))
@@ -2190,29 +2188,29 @@ def lint(text, filename="<stdin>"):
         standalone = STANDALONE_LINE.match(content) or admonition_title or alert
         if (is_table or not content.strip() or standalone
                 or ANY_LIST_ITEM.match(content)
-                # A lazy continuation has no ">" and still belongs to the open
-                # paragraph. Do not split the sentence there.
+                # Uma continuação preguiçosa não tem ">" e ainda pertence ao
+                # parágrafo aberto. Não divida a frase ali.
                 or (is_quote != in_quote and new_paragraph)
-                # a deeper quote starts a new paragraph, so the text before it is no context
+                # uma citação mais profunda inicia um novo parágrafo, então o texto antes dela não é contexto
                 or depth > prev_depth):
             flush()
         in_quote = is_quote
         after_boundary = not raw_line.strip()
         for segment, source_column in segments:
             if is_table:
-                paragraph += 1  # a table cell is a paragraph of its own
-            hidden = []  # the underscore fills and the autolinks, for the emphasis view
+                paragraph += 1  # uma célula de tabela é um parágrafo próprio
+            hidden = []  # os preenchimentos de sublinhado e os autolinks, para a visão de ênfase
             if in_html:
-                # an HTML block has no Markdown links; backtick pairs stay blanked
+                # um bloco HTML não tem links Markdown; pares de crases continuam apagados
                 line = _mask_non_prose(_mask_inline_code(segment), hidden)
             elif is_table:
-                # a table cell holds its own spans and links
+                # uma célula de tabela contém seus próprios trechos e links
                 line = _mask_non_prose(_mask_code_spans(segment, 0, lambda run: False, hidden=hidden)[0],
                                        hidden)
             else:
                 skip = 0
                 if link_end and link_end[0] > lineno:
-                    skip = len(segment)  # the whole line is in the title of a link
+                    skip = len(segment)  # a linha inteira está no título de um link
                 elif link_end and link_end[0] == lineno:
                     skip = link_end[1]
                 carry = []
@@ -2224,7 +2222,7 @@ def lint(text, filename="<stdin>"):
                 elif link_end and link_end[0] <= lineno:
                     link_end = None
                 line = _mask_non_prose(masked, hidden)
-            # The blockquote prefix and list marker are markup.
+            # O prefixo de citação e o marcador de lista são marcação.
             skip = quote.end() if quote and not is_table else 0
             marker = None if is_table else ANY_LIST_ITEM.match(segment[skip:])
             if marker:
@@ -2234,7 +2232,7 @@ def lint(text, filename="<stdin>"):
                 _gfm_autolinks(segment, line, skip, 0, hidden)
             else:
                 link_depth = _gfm_autolinks(segment, line, skip, link_depth, hidden)
-            # A link is no prose: its ";" and its words are not checked.
+            # Um link não é prosa: seu ";" e suas palavras não são verificados.
             line = _fill(line, hidden[known:])
             check(
                 lineno, segment, source_column, line, skip, is_table,
@@ -2243,20 +2241,20 @@ def lint(text, filename="<stdin>"):
                 unsure=unsure or unsure_list,
             )
             if is_table:
-                flush()  # each table cell is its own block
+                flush()  # cada célula de tabela é um bloco próprio
         if is_table:
-            paragraph += 1  # a line after the table starts a paragraph
+            paragraph += 1  # uma linha após a tabela inicia um parágrafo
         if standalone:
             flush()
     flush()
     for prose, emphasis in zip(blocks, _block_emphasis(blocks)):
         findings.extend(_long_sentence_findings(prose, filename, emphasis))
         findings.extend(_wrapped_findings(prose, filename))
-    # synonym rotation: flag each member after the first, at its first occurrence
+    # rotação de sinônimos: sinaliza cada membro após o primeiro, na sua primeira ocorrência
     for gi, group in enumerate(SYNONYM_GROUPS):
         present = [(seen_synonyms[(gi, b)], b) for b in group if (gi, b) in seen_synonyms]
         if len(present) > 1:
-            present.sort()  # document order
+            present.sort()  # ordem do documento
             first_base = present[0][1]
             for (lineno, col, match), base in present[1:]:
                 findings.append({"file": filename, "line": lineno, "col": col,
@@ -2277,9 +2275,9 @@ def report(findings, words_total, as_json, hard_count, baseline):
         return
     for f in findings:
         print(f"{f['file']}:{f['line']}:{f['col']} {f['rule']}: {f['message']} [{f['match']}]")
-    print(f"\n{len(findings)} violations ({hard_count} hard, baseline {baseline}), "
-          f"{words_total} words, {rate} per 100 words")
-    print("Hedges/modality (may, might, could) are never flagged: confidence is content.")
+    print(f"\n{len(findings)} violações ({hard_count} rígidas, linha de base {baseline}), "
+          f"{words_total} palavras, {rate} por 100 palavras")
+    print("Hedges/modalidade (may, might, could) nunca são sinalizados: o grau de certeza é conteúdo.")
 
 
 def selftest():
@@ -2292,7 +2290,7 @@ def selftest():
                      "marketing-adjective", "passive-voice", "present-perfect"):
         assert expected in rules, (expected, bad_findings)
 
-    # MkDocs admonition title variants, including multiple classes and no space.
+    # Variantes de título de admonition do MkDocs, incluindo várias classes e sem espaço.
     for title in (
         "!!! note",
         "!!!note",
@@ -2306,12 +2304,12 @@ def selftest():
     for title in ("!!!+ note", "!!!+note"):
         assert not ADMONITION_TITLE.fullmatch(title), title
 
-    # Long admonition titles are headings, not prose sentences.
+    # Títulos longos de admonition são cabeçalhos, não frases de prosa.
     long_title = '!!! note "' + " ".join(["title"] * 30) + '"'
     findings, _ = lint(long_title)
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
 
-    # A standalone title does not join the four-space-indented body sentence.
+    # Um título isolado não se junta à frase do corpo indentada com quatro espaços.
     body = " ".join(["word"] * 26) + "."
     findings, _ = lint('!!! note "Title"\n    ' + body)
     long_sentences = [
@@ -2320,7 +2318,7 @@ def selftest():
     assert len(long_sentences) == 1, findings
     assert long_sentences[0]["match"] == "26 words", findings
 
-    # A four-space-indented title inside a list item is also standalone.
+    # Um título indentado com quatro espaços dentro de um item de lista também é isolado.
     list_title = '!!! info inline end "' + " ".join(["title"] * 30) + '"'
     findings, _ = lint("- item\n    " + list_title + "\n        " + body)
     long_sentences = [
@@ -2330,20 +2328,20 @@ def selftest():
     assert long_sentences[0]["line"] == 3, findings
     assert long_sentences[0]["match"] == "26 words", findings
 
-    # A long whitespace-only title candidate must fail quickly.
+    # Um candidato a título longo, só com espaços, deve falhar rapidamente.
     assert not ADMONITION_TITLE.fullmatch("!!!" + " " * 32000)
-    # Many class words followed by a broken title must also fail without backtracking.
+    # Muitas palavras de classe seguidas de um título quebrado também devem falhar sem retrocesso.
     assert not ADMONITION_TITLE.fullmatch("!!! " + "info " * 16000 + '"')
-    # hedges must never be flagged, including modal + perfect infinitive
+    # ressalvas nunca devem ser sinalizadas, inclusive modal + infinitivo perfeito
     findings, _ = lint("The request may have failed. It could be a timeout. "
                        "The disk might have filled.")
     assert findings == [], findings
-    # irregular participles: "has run" is a compound tense as much as "has failed"
+    # particípios irregulares: "has run" é um tempo composto tanto quanto "has failed"
     findings, _ = lint("The task has run. The job has set the flag. We have begun.")
     assert sum(1 for f in findings if f["rule"] == "present-perfect") == 3, findings
     findings, _ = lint("The job may have run.")
     assert not any(f["rule"] == "present-perfect" for f in findings), findings
-    # Modal perfects remain protected across negation and variable whitespace.
+    # Perfeitos modais continuam protegidos mesmo com negação e espaços variáveis.
     for modal in ("may", "might", "could", "should", "would", "must"):
         for gap in (" ", "  ", "\t", " not "):
             findings, _ = lint(f"The task {modal}{gap}have run.")
@@ -2357,11 +2355,11 @@ def selftest():
                        "It may well have failed. It may very well have failed.\n\n"
                        "The request may\nhave failed.")
     assert not any(f["rule"] == "present-perfect" for f in findings), findings
-    # a modal in an earlier paragraph does not protect the next one
+    # um modal em um parágrafo anterior não protege o seguinte
     findings, _ = lint("It may\n\nhave failed.")
     assert sum(f["rule"] == "present-perfect" for f in findings) == 1, findings
-    # the quote prefix and the list marker are markup: a modal at the end of the
-    # line before still protects the perfect, also in a quote and in a list
+    # o prefixo de citação e o marcador de lista são marcação: um modal no fim da
+    # linha anterior ainda protege o perfeito, também em uma citação e em uma lista
     for text in ("> It may\n> have failed.", "> > It may\n> > have failed.",
                  "It may\nhave failed.", "- It may\n  have run.", "> - It may\n>   have run."):
         findings, _ = lint(text)
@@ -2370,8 +2368,8 @@ def selftest():
         findings, _ = lint(text)
         perfect_lines = [f["line"] for f in findings if f["rule"] == "present-perfect"]
         assert perfect_lines == [text.count("\n") + 1], (text, findings)
-    # a phrase that a line break splits is found once, where it starts, also in a
-    # quote and in a list item; a blank line, a list item or a code span ends it
+    # uma frase que uma quebra de linha divide é encontrada uma vez, onde começa, também em uma
+    # citação e em um item de lista; uma linha em branco, um item de lista ou um trecho de código a encerra
     for text, found in (("Next we spin\nup the server.", [("phrasal-verb", 1, 9)]),
                         ("We perform an\ninstallation of it.", [("nominalization", 1, 4)]),
                         ("The job has\nrun twice.", [("present-perfect", 1, 9)]),
@@ -2386,7 +2384,7 @@ def selftest():
                         ("| We spin |\n| up |", [])):
         findings, _ = lint(text)
         assert [(f["rule"], f["line"], f["col"]) for f in findings] == found, (text, findings)
-    # an adverb without a modal is not a hedge
+    # um advérbio sem modal não é uma ressalva
     findings, _ = lint("The task already has run. They probably have finished.")
     assert sum(f["rule"] == "present-perfect" for f in findings) == 2, findings
     findings, _ = lint("The task has run. We have begun. The flag is set.")
@@ -2394,10 +2392,10 @@ def selftest():
     assert any(f["rule"] == "passive-voice" for f in findings), findings
     findings, _ = lint("The task is gone.")
     assert not any(f["rule"] == "passive-voice" for f in findings), findings
-    # code blocks skipped
+    # blocos de código ignorados
     findings, _ = lint("```\nx = a; y = b\n```")
     assert findings == []
-    # a fence closes only on the same character, at least as long, with nothing after it
+    # uma cerca fecha somente com o mesmo caractere, com pelo menos o mesmo comprimento e nada depois
     for text in ("````md\n```\n````\n\nProse; here.",
                  "```\n~~~\n```\n\nProse; here.",
                  "~~~~\n~~~\n~~~~\n\nProse; here."):
@@ -2405,117 +2403,117 @@ def selftest():
         assert [f["rule"] for f in findings] == ["semicolon"], (text, findings)
     findings, _ = lint("```\n```sh\nx = a; y = b\n```")
     assert findings == [], findings
-    # a fence inside a blockquote is a fence
+    # uma cerca dentro de um bloco de citação é uma cerca
     findings, _ = lint("Text.\n\n> ```\n> x = a; y = b\n> ```\n\nProse; here.")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 7)], findings
-    # the dangling-conjunction rule uses the same fence state
+    # a regra de conjunção solta usa o mesmo estado de cerca
     findings, _ = lint("````md\n```\n- Do this and\n````")
     assert findings == [], findings
     findings, _ = lint("- Do this\n  ````md\n  ```\n  code and\n  ````\n- Do that")
     assert findings == [], findings
-    # it tracks HTML blocks: there no fence opens and no list item starts
+    # ela rastreia blocos HTML: ali nenhuma cerca abre e nenhum item de lista começa
     for text, lines in (("<div>\n```\n</div>\n\n- Open the valve and\n", [5]),
                         ("<!--\n```\n-->\n- Open the valve and\n", [4]),
                         ("<div>\n- Open the valve and\n</div>\n", []),
                         ("- x\n<div>\n- y and\n", []),
-                        # an HTML block in an item, also on the line of the marker
+                        # um bloco HTML em um item, também na linha do marcador
                         ("- Open the valve\n\n  <div>\n  ```\n  </div>\n\n- Close it and\n", [7]),
                         ("- x\n  - y\n  <div>\n  ```\n  </div>\n\n- z and\n", [7]),
                         ("- <pre>\n  ```\n  </pre>\n- y and\n", [4]),
-                        # a line with less indent ends the item, and the HTML block in it
+                        # uma linha com menos recuo encerra o item, e o bloco HTML nele
                         ("- x\n  <div>\n- y and\n", [3]),
                         ("- <pre>\n```\n- y and\n```\n", []),
                         ("- a\n  - b\n  <div>\n- c and\n", [4]),
-                        # the lines in a <pre> block or a comment are no item text, and no
-                        # item starts there; GitHub hides the text after an open comment
+                        # as linhas de um bloco <pre> ou de um comentário não são texto de item, e nenhum
+                        # item começa ali; o GitHub oculta o texto após um comentário aberto
                         ("- Close it\n  <pre>\n  ```\n  - Step and\n- Next\n", []),
                         ("- a\n  <!--\n  x\n- b and\n", []),
                         ("- a\n  <?php\n  x and\n- b\n", []),
-                        # an open comment joins the next items up to "-->"
+                        # um comentário aberto une os próximos itens até "-->"
                         ("- Run tests and\n  <!-- pending\n- Next:\n  <!-- closes -->\n  finish the checklist.\n", []),
                         ("- Run tests and\n  <!-- pending\n- Next\n", [1]),
-                        # also the first line of such a block, when the block stays open
+                        # também a primeira linha desse bloco, quando ele permanece aberto
                         ("- Change summary:\n  <!-- Explain the change and\n  include test results.\n", []),
                         ("- <pre>Expected an expression after and\n  at parser.py:12\n", []),
                         ("- Fix it\n  <!-- old -->\n  <pre>a</pre> and\n", [3]),
-                        # GitHub shows the text of a <script> block: it escapes the tag
+                        # O GitHub mostra o texto de um bloco <script>: ele escapa a tag
                         ("- a\n  <script>\n  x and\n- b\n", [3]),
                         ("- a\n  <!--\n- b and\n\n<div>\n-->\n</div>\n\n- c and\n", [9]),
-                        # in an item, the text of a <div> block is item text: a list marker
-                        # there starts an item, as before
+                        # em um item, o texto de um bloco <div> é texto do item: um marcador de lista
+                        # ali inicia um item, como antes
                         ("- <div>\n  ```\n  - Step and\n- Next\n", [3]),
                         ("- a\n  - b\n  <div>\n  - c and\n  </div>\n", [4]),
                         ("  <!--\n  ```\n- Open it and\n", []),
-                        # one tag alone after a text line continues the paragraph, so the
-                        # fence after it opens
+                        # uma tag sozinha após uma linha de texto continua o parágrafo, então a
+                        # cerca após ela abre
                         ("Text\n<span>\n```\n```\n- a and\n", [5]),
                         ("- x\n  <span>\n  ```\n  - y and\n  ```\n", []),
-                        # a no-break space is no whitespace in a tag
+                        # um espaço sem quebra não é espaço em branco em uma tag
                         ("<div\u00a0class=\"note\">\n- Next and\n", [2]),
                         ("<br/>\u00a0\n- Next and\n", [2]),
-                        # a line with a no-break space is text, also after "#"
+                        # uma linha com espaço sem quebra é texto, também após "#"
                         ("#\u00a0Notes\n<img src=\"a.png\">\n- Run checks and\n", [3]),
                         ("Text\n\u00a0\n<img src=\"a.png\">\n- Run checks and\n", [4]),
-                        # a line with only ">" ends the paragraph, and a heading in a quote too
+                        # uma linha só com ">" encerra o parágrafo, e um cabeçalho em uma citação também
                         (">\n<img src=\"a.png\">\n- Run checks and\n", []),
                         ("> # Head\n<img src=\"a.png\">\n- Run checks and\n", []),
-                        # a tag alone interrupts a paragraph of a quote or of an item that
-                        # the line is not in, as in cmark-gfm
+                        # uma tag sozinha interrompe um parágrafo de uma citação ou de um item que
+                        # a linha não contém, como no cmark-gfm
                         ("> Note\n<img src=\"a.png\">\n- Run checks and\n", []),
                         ("- a\n<span>\n- b and\n", []),
                         ("- a\nlazy\n<span>\n- b and\n", []),
                         ("- a\n  - b\n  text\n  <span>\n  ```\n  ```\n- c and\n", [7]),
                         ("- a\n  - b\n\n  text\n  <span>\n  ```\n  ```\n- c and\n", [8]),
-                        # "2." cannot interrupt a paragraph, so the tag line is paragraph text
+                        # "2." não pode interromper um parágrafo, então a linha da tag é texto de parágrafo
                         ("Text\n2. Example\n<br>\n- Open the valve and\n", [4]),
                         ("- a\n  Text\n  2. Example\n  <br>\n- Open the valve and\n", [5]),
                         ("Text\n1. Example\n<br>\n- Open the valve and\n", []),
                         ("Screenshot:\n2. <img src=\"example.png\">\n<br>\n- Run tests and\n", [4]),
                         ("Text\n2. # Heading\n<br>\n- Run tests and\n", [4]),
-                        # an empty item cannot interrupt a paragraph; an empty "-" is a setext underline
+                        # um item vazio não pode interromper um parágrafo; um "-" vazio é um sublinhado setext
                         ("Text\n1. \n<br>\n- Run tests and\n", [4]),
                         ("Text\n* \n<br>\n- Run tests and\n", [4]),
                         ("Text\n- \n<br>\n- Run tests and\n", []),
-                        # its lines are paragraph text: no HTML block starts in them
+                        # suas linhas são texto de parágrafo: nenhum bloco HTML começa nelas
                         ("Example:\n2. Steps\n   <details>\n   ```markdown\n- Run tests and\n   ```\n"
                          "   </details>\n", []),
                         ("Text\n2. Steps and\n   <details>\n", []),
                         ("Text\n2. Steps\n    <details>\n- Run tests and\n", [4]),
-                        # a setext underline ends the paragraph, so "2." starts a list
+                        # um sublinhado setext encerra o parágrafo, então "2." inicia uma lista
                         ("Setup\n=====\n2. Install\n   - Linux\n   <div>Note</div>\n- Run tests and\n", [6]),
-                        # a lazy underline is text, and "<br>" after the "2." item is a block
+                        # um sublinhado preguiçoso é texto, e "<br>" após o item "2." é um bloco
                         ("- Setup\n=====\n2. Install\n<br>\n- Run tests and\n", []),
-                        # an HTML block in an item goes on after a list marker in it
+                        # um bloco HTML em um item continua após um marcador de lista nele
                         ("- <div>\n  ~~~\n  - Note\n  ~~~\n  </div>\n\n- Open the valve and\n", [7]),
                         ("-     code\n  <div>Note</div>\n- Open the valve and\n", [3]),
                         ("1. <details>\n   ~~~\n   - Linux\n   ~~~\n   </details>\n\n2. Run tests and\n", [7]),
                         ("- <div>\n  - Note\n\n  ~~~\n  - x and\n  ~~~\n- y and\n", [7]),
                         ("- <div>\n  ~~~\n  - Note\n    ~~~\n  </div>\n\n- Open the valve and\n", [7]),
-                        # a block starts at the indent of the item that holds the line
+                        # um bloco começa no recuo do item que contém a linha
                         ("- Example:\n  - Linux\n  <div>\n  ~~~\n  </div>\n\n    <div>\n    ~~~\n    </div>\n\n"
                          "- Run tests and\n", [11]),
-                        # after the block, the lines are in the item that held the block
+                        # após o bloco, as linhas ficam no item que continha o bloco
                         ("- <div>\n  ~~~\n  - Note\n  </div>\n\n    <div>\n  ~~~\n    </div>\n\n- Run tests and\n",
                          [10]),
                         ("- <div>\n  ~~~\n  - Note\n\n    <div>\n  ~~~\n    </div>\n\n- Run tests and\n", [9]),
-                        # a list marker on the line that ends the block is text of the block
+                        # um marcador de lista na linha que encerra o bloco é texto do bloco
                         ("- <textarea>\n  ~~~\n  - Note </textarea>\n\n    <div>\n  ~~~\n    </div>\n\n"
                          "- Run tests and\n", [9]),
                         ("- <pre>\n  ~~~\n  - Note </pre>\n\n    <div>\n  ~~~\n    </div>\n\n- Run tests and\n", [9]),
-                        # after five or more spaces, or in an empty item, the content of the item
-                        # starts one column after the marker, so the HTML block is in the item
+                        # após cinco ou mais espaços, ou em um item vazio, o conteúdo do item
+                        # começa uma coluna após o marcador, então o bloco HTML fica no item
                         ("1.      code\n   <div>Note</div>\n2. Open the valve and\n", [3]),
                         ("-   \n  <div>Note</div>\n- Open the valve and\n", [3]),
                         ("-   \tcode\n  <div>Note</div>\n- Run tests and\n", [3]),
-                        # a tab after the marker starts an item that can hold an HTML block
+                        # uma tabulação após o marcador inicia um item que pode conter um bloco HTML
                         ("-\t# Heading\n  Text\n    <!--\n- Run tests and\n", [4]),
                         ("- # H\n  Text\n    <!--\n- Run tests and\n", []),
                         ("- Intro\n  Text\n    <!--\n- Run tests and\n", []),
                         ("-\t\tcode\n  <div>Note</div>\n- Run tests and\n", [3]),
                         ("-\t\n-\t\n  <div>\n- Run tests and\n", [4]),
-                        # indented code after the marker is no paragraph
+                        # código indentado após o marcador não é parágrafo
                         ("  - \tcode\n  -->\n  <br>\n- Run tests and\n", [4]),
-                        # an HTML block on the line of a marker with a tab is in that item
+                        # um bloco HTML na linha de um marcador com tabulação fica nesse item
                         ("-\t<!--\n    <div>Example</div>\n    ~~~text\n\n    ~~~\n    -->\n- Run tests and\n", [7]),
                         ("- Parent\n  -\t<!--\n    <div>Example</div>\n    ~~~text\n\n    ~~~\n    -->\n- Run tests and\n", [8]),
                         ("- Parent\n  -\t<pre>\n    <div>Example</div>\n    ~~~text\n\n    ~~~\n    </pre>\n- Run tests and\n", [8]),
@@ -2523,76 +2521,76 @@ def selftest():
                         ("- Parent\n  -\t<!--\n    ~~~\n    -->\n      <div>\n      ~~~\n      </div>\n- Run tests and\n", [8]),
                         ("- Parent\n  -\t<pre>\n    </pre>\n      <div>\n      ~~~\n      </div>\n- Run tests and\n", [7]),
                         ("- Parent\n  -\tExample\n    <!--\n    ~~~\n    -->\n      <div>\n      ~~~\n      </div>\n- Run tests and\n", [9]),
-                        # a fence on a marker line holds code up to its end or the end of the item
+                        # uma cerca em linha de marcador contém código até seu fim ou o fim do item
                         ("- ~~~\n  <!--\n- Run tests and\n", [3]),
                         ("- ```html\n  <pre>\n  ```\n- Run tests and\n", [4]),
                         ("- Parent\n  -\t~~~\n    <!--\n- Run tests and\n", [4]),
                         ("- Parent\n  Text\n  -\t~~~\n      <!--\n- Run tests and\n", [5]),
-                        # the line that opens such a fence is no item text, the item can close
-                        # it, and after it a fence in a list item ends with its item
+                        # a linha que abre essa cerca não é texto de item, o item pode fechar
+                        # e, depois dele, uma cerca em um item de lista termina junto com seu item
                         ("- ~~~ and\n  </div>\nText and\n", []),
                         ("- ~~~\n  ~~~\n  - Note and\n", [3]),
                         ("- ```\n  code\n  ```\n\n  ```\n  more\n\n- Run tests and\n", [8]),
                         ("-\t~~~\n    code\n    ~~~\n    ~~~\n    more\n- Run tests and\n", [6]),
                         ("- Parent\n  -\t~~~\n      code\n      ~~~\n  ~~~\n  more\n- Run tests and\n", [7]),
-                        # a tab in the gap goes to the next tab stop, also for such a fence
+                        # uma tabulação no intervalo vai até a próxima parada, também para essa cerca
                         ("- \t~~~\n  - Run tests and\n", [2]),
                         ("- \t\t~~~\n  - Run tests and\n", [2]),
-                        # indented code after the marker is no item text
+                        # código indentado após o marcador não é texto de item
                         ("-     Step and\n- Run tests\n", []),
-                        # an empty item holds its lines from one column after the marker,
-                        # and a tab in the gap goes to the next tab stop, also for a later fence
+                        # um item vazio contém suas linhas a partir de uma coluna após o marcador,
+                        # e uma tabulação no intervalo vai até a próxima parada, também para uma cerca posterior
                         ("- ```\n  ```\n\n-   \n    ~~~\n  - Run tests and\n  ~~~\n", []),
                         ("- ~~~\n  ~~~\n\n- \tStep\n    ~~~\n  - Run tests and\n", [6]),
                         ("- ```\n  ```\n\n- \tcode\n   ~~~\n- Run tests and\n", []),
-                        # an empty item ends at a blank line after its marker, also after a tab
+                        # um item vazio termina em uma linha em branco após seu marcador, também após uma tabulação
                         ("-   \n\n  <div>\n- Run tests and\n", []),
                         ("-\t\n\n  <div>\n- Run tests and\n", []),
-                        # in an HTML block, and in a paragraph of an item, the body of a
-                        # marker after five or more columns is text
+                        # em um bloco HTML, e em um parágrafo de um item, o corpo de um
+                        # marcador após cinco ou mais colunas é texto
                         ("- <div>\n  -     Run tests and\n  </div>\n", [2]),
                         ("- Text\n  2.     Step and\n", [2]),
-                        # an empty "-" item after a paragraph is a setext underline
+                        # um item "-" vazio após um parágrafo é um sublinhado setext
                         ("Heading\n-   \n  <div>\n- Run tests and\n", []),
                         ("Heading\n-  \t\n  <div>\n- Run tests and\n", []),
-                        # after indented code with a tab in the gap, a line with four or more
-                        # columns more than one column after the marker is code, not HTML
+                        # após código indentado com tabulação no intervalo, uma linha com quatro ou mais
+                        # colunas a mais que uma coluna após o marcador é código, não HTML
                         ("-   \tcode\n      <custom>\n    ~~~\n  - Run tests and\n    ~~~\n", []),
                         ("-   \tcode\n      <!--\n- Run tests and\n", [3]),
-                        # elsewhere the item starts an HTML block from its content indent,
-                        # also after a fence on the marker line and after a block ends
+                        # em outros casos, o item inicia um bloco HTML a partir de seu recuo de conteúdo,
+                        # também após uma cerca na linha do marcador e após um bloco terminar
                         ("- \t~~~\n    ~~~\n      <!--\n    ~~~\n      -->\n    ~~~\n"
                          "    command and\n    ~~~\n", []),
                         ("- <div>\n  ~~~\n  - Note</div>\n\n  <!--\n  ~~~\n  -->\n- Run tests and\n",
                          [8]),
-                        # a nested empty item with a tab or with nothing after the marker,
-                        # and a nested item with indented code after a tab, hold a fence from
-                        # one column after the marker, so the fence ends with the item
+                        # um item aninhado vazio com tabulação ou sem nada após o marcador,
+                        # e um item aninhado com código indentado após uma tabulação, contêm uma cerca a partir
+                        # de uma coluna após o marcador, então a cerca termina junto com o item
                         ("- ~~~\n  ~~~\n  -\t\n    ~~~\n  - Run tests and\n", [5]),
                         ("- ~~~\n  ~~~\n  -\t\tcode\n    ~~~\n  - Run tests and\n", [5]),
                         ("- ~~~\n  ~~~\n  1.\n     ~~~\n  - Run tests and\n", [5]),
                         ("- ~~~\n  ~~~\n  -\n  -\n    ~~~\n  - Run tests and\n", [6]),
-                        # an empty item ends at a blank line, and it cannot interrupt a
-                        # paragraph: the fence is in the outer item
+                        # um item vazio termina em uma linha em branco, e não pode interromper um
+                        # parágrafo: a cerca fica no item externo
                         ("- ~~~\n  ~~~\n  -\t\n\n    ~~~\n  - Run tests and\n", []),
                         ("- ~~~\n  ~~~\n  text\n  *\n    ~~~\n  - Run tests and\n", []),
-                        # after a nested item, also after a lazy line of its paragraph, the
-                        # item holds no paragraph of its own, so an empty item starts there
+                        # após um item aninhado, também após uma linha preguiçosa de seu parágrafo, o
+                        # item não tem parágrafo próprio, então um item vazio começa ali
                         ("- ~~~\n  ~~~\n  -\tStep\n  -\n    ~~~\n  - Run tests and\n", [6]),
                         ("- ~~~\n  ~~~\n  -\tStep\n  more\n  -\n    ~~~\n  - Run tests and\n", [7]),
                         ("- ~~~\n  ~~~\n  -\t\tcode\n      more\n  -\n    ~~~\n  - Run tests and\n",
                          [7]),
-                        # text after indented code is a paragraph of the outer item
+                        # texto após código indentado é um parágrafo do item externo
                         ("- ~~~\n  ~~~\n  -\t\tcode\n  text\n  -\n    ~~~\n  - Run tests and\n",
                          []),
-                        # an empty item with nothing after its marker holds the fence too
+                        # um item vazio sem nada após o marcador também contém a cerca
                         ("- ~~~\n  ~~~\n-\n  ~~~\n- Run tests and\n", [5]),
                         ("- ~~~\n  ~~~\n*\n  ~~~\n- Run tests and\n", [5]),
-                        # "<br>" after an item starts an HTML block outside the list
+                        # "<br>" após um item inicia um bloco HTML fora da lista
                         ("-\tText\n<br>\n- Run tests and\n", [])):
         findings, _ = lint(text)
         assert [f["line"] for f in findings if f["rule"] == "dangling-conjunction"] == lines, (text, findings)
-    # a quoted fence ends with its quote, and a deeper ">" in a fence is code
+    # uma cerca citada termina com sua citação, e um ">" mais profundo em uma cerca é código
     for text, lines in (("> ```\n> code\n\nProse; here.", [4]),
                         ("```\n> ```\nx; y\n```\n\nProse; here.", [6]),
                         (">  > ```\n>  > x; y\n>  > ```\n\nProse; here.", [5]),
@@ -2601,78 +2599,78 @@ def selftest():
                         ("```\nx; y\n```` \t\n\nProse; here.", [5])):
         findings, _ = lint(text)
         assert [f["line"] for f in findings if f["rule"] == "semicolon"] == lines, (text, findings)
-    # the end of a quoted fence in a list item does not join the next line to the item
+    # o fim de uma cerca citada em um item de lista não une a próxima linha ao item
     findings, _ = lint("- Item\n  > ```\n  > code\nProse and")
     assert findings == [], findings
-    # a tab is indent up to the next tab stop of 4, from its real column, also after ">"
-    # a paragraph back at the parent item, or after a quote in the item, is prose
+    # uma tabulação é recuo até a próxima parada de 4, a partir de sua coluna real, também após ">"
+    # um parágrafo de volta ao item pai, ou após uma citação no item, é prosa
     findings, _ = lint("- Step one\n    - detail\n\n    Back in step one.\n\n    Another; paragraph.\n")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 6)], findings
     findings, _ = lint("- Item\n\n  > quote\n\n    More; text.\n")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 5)], findings
-    # a backtick on a table row is text, and an escaped backtick opens no span
+    # uma crase em uma linha de tabela é texto, e uma crase escapada não abre trecho
     for text in ("Press the ` key; it opens.\n| a | b ` c |\n|---|---|\n",
                  "Type \\` to quote; it opens.\nThen run `x` now.\n",
                  "Mail <a`b@x.io> now; then `wait.\n"):
         findings, _ = lint(text)
         assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 1)], (text, findings)
-    # an open span ends at an escaped backtick and at a backtick in a later
-    # autolink: a backslash and a "<" in a code span are text (#79)
+    # um trecho aberto termina em uma crase escapada e em uma crase em um
+    # autolink posterior: uma barra invertida e um "<" em um trecho de código são texto (#79)
     for text in ("A ` mark; here.\nSee <https://x.io/`a>.\n",
                  "Run `a;\nb\\` now.\n",
                  "Use `a; b\n<https://x.io/`c> now.\n"):
         findings, _ = lint(text)
         assert not any(f["rule"] == "semicolon" for f in findings), (text, findings)
-    # a sibling item with a wider marker is no child item (#79)
+    # um item irmão com marcador mais largo não é item filho (#79)
     for text in ("9. nine\n10. ten\n\n   Back text.\n\n    code; here\n",
                  "99. nine\n100. ten\n\n    Back text.\n\n     code; here\n"):
         findings, _ = lint(text)
         assert not any(f["rule"] == "semicolon" for f in findings), (text, findings)
-    # an ordered marker that is not 1 does not interrupt a paragraph, so no fence opens (#79)
+    # um marcador ordenado diferente de 1 não interrompe um parágrafo, então nenhuma cerca abre (#79)
     for text in ("Text here\n2. ```\nnext; line\n\nMore; text.\n",
                  "Text here\n2) ~~~\nnext; line\n\nMore; text.\n"):
         findings, _ = lint(text)
         assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 3), ("semicolon", 5)], (text, findings)
-    # a fence in a list item ends where the item ends (#74)
+    # uma cerca em um item de lista termina onde o item termina (#74)
     for text, lines_ in (("- ```\n  code\n- next; item\n\nProse; here.\n", [3, 5]),
                          ("- item\n\n  ```\n  code\n- next; item\n\nProse; here.\n", [5, 7]),
                          ("1. ```\n   a; b\n   ```\n\nProse; here.\n", [5]),
-                         # the text after the fence is in the item, not indented code
+                         # o texto após a cerca está no item, não é código indentado
                          ("10. ```\n    code\n    ```\n    after; y\n", [4]),
-                         # a fence line four columns into a paragraph is text, maybe a span end
+                         # uma linha de cerca quatro colunas dentro de um parágrafo é texto, talvez fim de trecho
                          ("Text here\n2. ```\n    code\n    ```\nMore; text.\n\nAnd; later.\n", [5, 7]),
                          ("- outer\n  10. ```\n      code\n      ```\n    mid; z\n", [5]),
-                         # a line that leaves the item can be indented code
+                         # uma linha que sai do item pode ser código indentado
                          ("01.  ```\n    code; here\n", []),
                          ("01.  x\n\n    code; here\n", []),
                          ("> 01.  ```\n>     code; here\n> - next; item\n", [3]),
-                         # more than four spaces after the marker: the first line is indented code
+                         # mais de quatro espaços após o marcador: a primeira linha é código indentado
                          ("-     ```\n       code; here\n     ```\n     after; y\n", []),
                          ("-     ```\n  code; a\n- next; b\n", [2, 3]),
-                         # an item interrupts the paragraph, and its fence holds the deeper line
+                         # um item interrompe o parágrafo, e sua cerca contém a linha mais profunda
                          ("word\n  - ~~~\n    - Text; here.\n", []),
-                         # the quote that holds the item ends, so the item ends too
+                         # a citação que contém o item termina, então o item também termina
                          ("> - ~~~\n    a; b\n", []),
-                         # a fence after the quote that held the list is at the top level
+                         # uma cerca após a citação que continha a lista fica no nível superior
                          ("> - Text; here.\n   ~~~\n> a; b\na; b\n", [1]),
-                         # a deeper quote line is no lazy line, so it ends the list
+                         # uma linha de citação mais profunda não é linha preguiçosa, então encerra a lista
                          ("- Text; here.\n> `\n  ~~~\n2. `x;`\n", [1]),
-                         # a fence line four columns past the item content is indented code
+                         # uma linha de cerca quatro colunas além do conteúdo do item é código indentado
                          ("-     x\n      ```\n  y;\n  still;\n", [3, 4]),
                          ("- foo\n\n      ```\n  e;\n", [4])):
         findings, _ = lint(text)
         assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", n) for n in lines_], (text, findings)
-    # a file name with an upper-case extension is no verb (#79)
+    # um nome de arquivo com extensão em maiúsculas não é verbo (#79)
     findings, _ = lint("Check the figure. Then run Verify.PY now.\n")
     assert not any(f["rule"] == "synonym-rotation" for f in findings), findings
-    # a real span still hides the semicolon on the next line
+    # um trecho real ainda oculta o ponto e vírgula na linha seguinte
     findings, _ = lint("See `the\ncode; here`\n")
     assert not any(f["rule"] == "semicolon" for f in findings), findings
-    # a fence on the line of a list marker is code, so the prose after it is read
+    # uma cerca na linha de um marcador de lista é código, então a prosa após ela é lida
     for text, line in (("- ```python\n  a; b\n  ```\n\nProse; here.", 5),
                        ("1. ~~~\n   a; b\n   ~~~\n\nProse; here.", 5),
-                       # two spaces are left of the content of "1.": the item and its fence end
-                       # there, and the next "~~~" opens a fence at the top level (as on GitHub)
+                       # dois espaços ficam à esquerda do conteúdo de "1.": o item e sua cerca terminam
+                       # ali, e o próximo "~~~" abre uma cerca no nível superior (como no GitHub)
                        ("1. ~~~\n  a; b\n  ~~~\n\nProse; here.", 2),
                        ("> - ```python\n>   a; b\n>   ```\n\n> Prose; here.", 5)):
         findings, _ = lint(text)
@@ -2687,11 +2685,11 @@ def selftest():
                        ("- Item\n  ```\n\t```\n\nProse; here.", 5)):
         findings, _ = lint(text)
         assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", line)], (text, findings)
-    # a tab-indented fence stays in its list item
+    # uma cerca indentada com tabulação permanece em seu item de lista
     findings, _ = lint("- Run the build and\n\t```\n\tmake\n\t```\n  check the log.")
     assert findings == [], findings
-    # a ">" line in an HTML block is text, not a quoted fence. A blank line ends a
-    # block that starts with a tag, and a quoted fence after it is a fence.
+    # uma linha com ">" em um bloco HTML é texto, não uma cerca citada. Uma linha em branco encerra um
+    # bloco que começa com uma tag, e uma cerca citada depois dele é uma cerca.
     for text, lines in (("<div>\n> ```\n> Prose; here.\n> ```\n</div>", [3]),
                         ("<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [3]),
                         ("<!--\n> ```\n> Prose; here.\n> ```\n-->", [3]),
@@ -2700,63 +2698,63 @@ def selftest():
                         ("<pre>\n> ```\n> Prose; here.\n> ```\n</pre>", [3]),
                         ("<?php\n> ```\n> Prose; here.\n> ```\n?>", [3]),
                         ("<![CDATA[\n> ```\n> Prose; here.\n> ```\n]]>", [3]),
-                        # inline HTML is no HTML block: the quoted fence after it is a fence
+                        # HTML inline não é bloco HTML: a cerca citada após ele é uma cerca
                         ("<span>Label</span>\n> ```\n> a; b\n> ```", []),
                         ("<kbd>Enter</kbd> starts the job.\n> ```\n> a; b\n> ```", []),
                         ("Text.\n<custom>\n> ```\n> a; b\n> ```", []),
-                        # a type 7 tag after a heading or a fence starts a block
+                        # uma tag do tipo 7 após um cabeçalho ou uma cerca inicia um bloco
                         ("# Title\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [4]),
                         ("```\nx\n```\n<img src=\"a.png\">\n> ```\n> Prose; here.\n> ```", [6]),
-                        # attribute values may hold "<" and ">", an invalid attribute is no tag
+                        # valores de atributo podem conter "<" e ">", um atributo inválido não é tag
                         ('<span title="a > b">\n> ```\n> Prose; here.\n> ```', [3]),
                         ("<custom a=>\n> ```\n> a; b\n> ```", []),
-                        # a setext underline, an empty quote line and a thematic break of one
-                        # character end a paragraph, so a type 7 tag after them starts a block
+                        # um sublinhado setext, uma linha de citação vazia e uma quebra temática de um
+                        # caractere encerram um parágrafo, então uma tag do tipo 7 após eles inicia um bloco
                         ("Title\n=====\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [5]),
                         ("> Quote.\n>\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [5]),
                         ("-*-\n<custom>\n> ```\n> a; b\n> ```", []),
                         ("Title\n-\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [5]),
                         ("> Quote.\n> >\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [5]),
-                        # an underline with no paragraph, or as a lazy line, is text
+                        # um sublinhado sem parágrafo, ou como linha preguiçosa, é texto
                         ("Intro.\n\n==\n<custom>\n> ```\n> a; b\n> ```", []),
                         ("> Title\n===\n<custom>\n> ```\n> a; b\n> ```", []),
                         ("> > Title\n> lazy\n> ===\n<custom>\n> ```\n> a; b\n> ```", []),
-                        # a quoted heading or thematic break is no paragraph line
+                        # um cabeçalho ou uma quebra temática citados não são linha de parágrafo
                         ("> # Note\n> ===\n<custom>\n> ```\n> a; b\n> ```", []),
                         ("> Note\n> ***\n<custom>\n> ```\n> Prose; here.\n> ```\n</custom>", [5]),
-                        # the line that ends a quoted fence can start an HTML block
+                        # a linha que encerra uma cerca citada pode iniciar um bloco HTML
                         ("> ```\n> x\n<custom>\n> ```\n> Prose; here.", [5]),
-                        # a type 1 name is no type 7 tag
+                        # um nome do tipo 1 não é tag do tipo 7
                         ("<pre/>\n> ```\n> a; b\n> ```", []),
                         ("</pre>\n> ```\n> a; b\n> ```", []),
                         ("<pre-x>\n> ```\n> Prose; here.\n> ```", [3]),
-                        # no fence opens in an HTML block, also without ">"
+                        # nenhuma cerca abre em um bloco HTML, também sem ">"
                         ("<pre>\n```\nsample\n</pre>\n\nThe paragraph is here; it must be checked.", [6]),
                         ("<div>\n```\n\nProse; here.", [4]),
                         ("<DIV class=x>text\n> ```\n> Prose; here.\n> ```", [3])):
         findings, _ = lint(text)
         assert [f["line"] for f in findings if f["rule"] == "semicolon"] == lines, (text, findings)
-    # a fence at column 0 ends a list item
+    # uma cerca na coluna 0 encerra um item de lista
     findings, _ = lint("- Do this and\n```\nx\n```\n  done")
     assert [(f["rule"], f["line"]) for f in findings] == [("dangling-conjunction", 1)], findings
-    # a quoted fence also ends on a line with fewer quote levels that is not blank
+    # uma cerca citada também termina em uma linha com menos níveis de citação que não esteja em branco
     for text, line in (("> ```\n> x\nProse; here.", 3), ("> > ```\n> x; y", 2)):
         findings, _ = lint(text)
         assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", line)], (text, findings)
-    # a closing fence up to three columns deeper than the opening fence closes it
+    # uma cerca de fechamento até três colunas mais profunda que a de abertura a fecha
     findings, _ = lint("```\nx; y\n   ```\n\nProse; here.")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 5)], findings
-    # a tilde fence opens with a backtick in its info string
+    # uma cerca de til abre com uma crase em sua string de informação
     findings, _ = lint("~~~ a`b\nx; y\n~~~\n\nProse; here.")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 5)], findings
-    # an alert marker after a fence in the same quote is text, as GitHub shows it
+    # um marcador de alerta após uma cerca na mesma citação é texto, como o GitHub mostra
     body = " ".join(["word"] * 25) + "."
     findings, _ = lint(f"> ```\n> x\n> ```\n> [!NOTE]\n> {body}")
     assert [f["rule"] for f in findings] == ["long-sentence"], findings
-    # a quoted fence after a list item does not join the item
+    # uma cerca citada após um item de lista não se junta ao item
     findings, _ = lint("- Do this and\n\n> ```\n> code\n> ```\n  done")
     assert [f["rule"] for f in findings] == ["dangling-conjunction"], findings
-    # all supported list markers, case variants, and trailing whitespace
+    # todos os marcadores de lista suportados, variantes de maiúsculas e espaços finais
     findings, _ = lint(
         "- Confirm the target and\n"
         "* Record the result OR  \n"
@@ -2770,7 +2768,7 @@ def selftest():
     assert [f["col"] for f in dangling] == [1, 1, 1, 1], dangling
     assert all(f["level"] == "advisory-free" for f in dangling), dangling
 
-    # valid continuation lines and standalone four-space code are ignored
+    # linhas de continuação válidas e código isolado de quatro espaços são ignorados
     findings, _ = lint("  - Confirm the target and\n    record the result.")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
     findings, _ = lint("- Confirm the target and\n\trecord the result.")
@@ -2789,7 +2787,7 @@ def selftest():
     findings, _ = lint("```text\n- code and\n```")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
 
-    # one- and three-space markers and ordered continuation width
+    # marcadores de um e três espaços e largura de continuação ordenada
     findings, _ = lint(" - Start the task and\n   record the result.")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
     findings, _ = lint("-  Start the task and\n   record the result.")
@@ -2813,7 +2811,7 @@ def selftest():
     dangling = [f for f in findings if f["rule"] == "dangling-conjunction"]
     assert [f["line"] for f in dangling] == [1, 2], dangling
 
-    # ordinary prose, inline code, and fenced code are ignored
+    # prosa comum, código inline e código cercado são ignorados
     findings, _ = lint("The process may include steps and")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
     findings, _ = lint("- Use `and` as a label")
@@ -2824,7 +2822,7 @@ def selftest():
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
     findings, _ = lint(("word " * 30).strip() + ".")
     assert any(f["rule"] == "long-sentence" for f in findings)
-    # Markdown table syntax is layout, not prose. Each cell stays lintable.
+    # A sintaxe de tabela Markdown é layout, não prosa. Cada célula continua verificável.
     short_cell = " ".join(f"term{number}" for number in range(1, 25)) + "."
     for table in (
             "| Label | Detail |\n"
@@ -2836,7 +2834,7 @@ def selftest():
         findings, words_total = lint(table)
         assert not any(f["rule"] == "long-sentence" for f in findings), findings
         assert words_total == 27, words_total
-    # GFM also accepts one-dash separators, one column, and ragged body rows.
+    # O GFM também aceita separadores de um traço, uma coluna e linhas de corpo irregulares.
     short_row = " ".join(f"term{number}" for number in range(1, 9))
     for table in (
             "| Label | Detail |\n|-|-|\n" + f"| {short_row} | {short_row} |\n" * 5,
@@ -2854,27 +2852,27 @@ def selftest():
     long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
     assert len(long_sentences) == 1, long_sentences
     assert long_sentences[0]["match"] == "26 words", long_sentences
-    # synonym rotation: second member flagged, first named as the keeper
+    # rotação de sinônimos: segundo membro sinalizado, o primeiro citado como referência
     findings, _ = lint("Check the config file. Then verify the output. Verify twice.")
     rot = [f for f in findings if f["rule"] == "synonym-rotation"]
     assert len(rot) == 1 and "'verify' and 'check'" in rot[0]["message"], rot
-    # single consistent term: no flag
+    # um único termo consistente: sem sinalização
     findings, _ = lint("Check the config. Check the output.")
     assert not any(f["rule"] == "synonym-rotation" for f in findings)
-    # a bare file name is not a verb
+    # um nome de arquivo solto não é verbo
     findings, _ = lint(
         "Check the figure before you export it. Then run verify-geometry.py on the exported file.")
     assert not any(f["rule"] == "synonym-rotation" for f in findings), findings
     findings, _ = lint("Check the figure. Then verify the exported file.")
     assert any(f["rule"] == "synonym-rotation" for f in findings), findings
-    # character references and link targets are markup, not prose
+    # referências de caractere e alvos de link são marcação, não prosa
     findings, _ = lint("Press Ctrl&nbsp;C to stop &rarr; &#8594; &#x2192; now. "
                        "See [the docs](https://x.io/a;b) or <https://x.io/a;b>.")
     assert not any(f["rule"] == "semicolon" for f in findings), findings
     findings, _ = lint('See [a](https://x.io/a;b "Title") and [b](<a b;c>) and [c](a(b;c)).')
     assert not any(f["rule"] == "semicolon" for f in findings), findings
-    # a bare URL is a link on GitHub: its ";" and its words are no prose, and a
-    # ";" after it is prose, because GitHub leaves it out of the link
+    # uma URL solta é um link no GitHub: seu ";" e suas palavras não são prosa, e um
+    # ";" após ela é prosa, porque o GitHub o deixa fora do link
     for text, rules in (("See https://x.io/a;b for it.", []),
                         ("See www.x.io/a;b for it.", []),
                         ("See https://x.io/robust-tool now.", []),
@@ -2882,18 +2880,18 @@ def selftest():
                         ("---\ndescription: See https://x.io/a;b now.\n---\nText.", [])):
         findings, _ = lint(text)
         assert [(f["rule"], f["col"]) for f in findings] == rules, (text, findings)
-    # a reference GitHub does not read as one, or that renders ";", is prose
+    # uma referência que o GitHub não lê como tal, ou que renderiza ";", é prosa
     for text in ("We closed the Q&As; then we left.", "Use &unknownentity; here.",
                  "Read this&#59; then stop.", "Read this&#x3b; then stop.", "Read&semi; this."):
         findings, _ = lint(text)
         assert [f["rule"] for f in findings] == ["semicolon"], (text, findings)
-    # text in parentheses that is no link destination is prose
+    # texto entre parênteses que não é destino de link é prosa
     findings, _ = lint("Read [this](seamless; now).")
     assert [f["rule"] for f in findings] == ["marketing-adjective", "semicolon"], findings
     for text in ("See [a](b;c d).", "See [a](b(c;d).", "See [a](<b;c).", "See [a](b;c \"t\" x)."):
         findings, _ = lint(text)
         assert [f["rule"] for f in findings] == ["semicolon"], (text, findings)
-    # the link can go on in the next lines of its paragraph, and it must close there
+    # o link pode continuar nas próximas linhas do seu parágrafo, e precisa fechar ali
     for text, cols in (("See [docs](https://x.io/a;b\n).", []),
                        ("See [a](b;c \"multi\nline title\") now.", []),
                        ("See [a](b;c\n\"title\") now.", []),
@@ -2905,7 +2903,7 @@ def selftest():
                        ("See [a](b(c);d \"oops).", [(1, 13)]),
                        ("See [a](b(c);d \"oops).\n\nNext; para.", [(1, 13), (3, 5)]),
                        ("See [a](b;c (paren (no)) now.", [(1, 10)]),
-                       # a block that interrupts the paragraph ends the link
+                       # um bloco que interrompe o parágrafo encerra o link
                        ("See [a](b;c \"x\n- y\") z.", [(1, 10)]),
                        ("See [a](b;c \"x\n# y\") z.", [(1, 10)]),
                        ("See [a](b;c \"x\n===\") z.", []),
@@ -2913,53 +2911,53 @@ def selftest():
                        ("See [a](b;c\n> )", [(1, 10)]),
                        ("> See [a](b;c\n)", []),
                        ("See [a](b;c \"x\n2. y\") z.", []),
-                       # a backtick in a destination is text, and what starts first wins
+                       # uma crase em um destino é texto, e o que começa primeiro vence
                        ("See [a](https://x.io/a;b`c`tail).", []),
                        ("See [x](a`b;c) and `d` e; f.", [(1, 25)]),
                        ("Run `a [b](c;d` now.", []),
                        ("A `` [a](b;c `` d) e; f", [(1, 21)]),
                        ("| A | B |\n|-|-|\n| [a](b;c`d`e) | x |", []),
-                       # a lazy line continues the quoted paragraph of the link
+                       # uma linha preguiçosa continua o parágrafo citado do link
                        ("> First line\nSee [a](b;c\n> ) now.", []),
-                       # a backtick in a title is text, a code span after the link is a span
+                       # uma crase em um título é texto; um trecho de código após o link é um trecho
                        ("See [a](b \"x`y\") and `z; w` now.", []),
-                       # in a table cell the link starts first, and an HTML block has no links
+                       # em uma célula de tabela o link começa primeiro, e um bloco HTML não tem links
                        ("| A | B |\n|-|-|\n| [a](b`c) d; e` f | x |", [(3, 13)]),
                        ("<div>\nSee [a](b;c) now.\n</div>", [(2, 10)]),
-                       # a heading does not go on in the next line
+                       # um cabeçalho não continua na linha seguinte
                        ("# See [a](b;c\n) now.", [(1, 12)]),
-                       # a title that goes on in the next line holds its backticks there too
+                       # um título que continua na linha seguinte também contém suas crases ali
                        ("See [a](b \"x\ny`z\") and `w; v` q.", []),
                        ("> See [a](b \"x\n> y\n> `z\") and `w; v` q.", []),
                        ("See [a](b \"x\ny\") a; `b` c", [(2, 6)]),
-                       # a backtick that no code span holds is text, also after a link
+                       # uma crase que nenhum trecho de código contém é texto, também após um link
                        ("See [a](b \"y`z\") ``c ` d`` text; last `.", [(1, 32)]),
                        ("See [a](b \"x\ny`z\") ``c ` d`` text; last `.", [(2, 21)]),
                        ("Run ```a; b```` now.", [(1, 9)]),
-                       # "](" and a space start no destination
+                       # "](" e um espaço não iniciam destino
                        ("]( ;)", [(1, 4)]),
                        ("]( `);`", []),
                        ("`[`]( ;)", [(1, 7)]),
                        ("<aa:;[]( )>", [(1, 5)]),
-                       # an escaped backtick is text, and the rest of its run can open a span
+                       # uma crase escapada é texto, e o restante de sua sequência pode abrir um trecho
                        ("\\```;``", []),
                        ("\\```;```", [(1, 5)]),
                        ("> \\```;``", []),
                        ("| A |\n|-|\n| \\```;`` |", []),
-                       # GitHub shows a link title in no text, so it is not prose
+                       # O GitHub não mostra título de link em texto algum, então não é prosa
                        ("[a](b \"`;`\")", []),
                        ("[a](b \"`\n`;`\")", []),
                        ("[a](b \"`;\")`", []),
                        ("See [a](b \"x; y\") now; stop.", [(1, 22)]),
                        ("See [a](b \"x\ny; z\nw\") now; stop.", [(3, 8)]),
-                       # an escaped "]" starts no link, and an autolink that starts first holds its backticks
+                       # um "]" escapado não inicia link, e um autolink que começa primeiro contém suas crases
                        ("[label\\](url \"visible; prose\")", [(1, 22)]),
                        ("[a\\](b;c) d", [(1, 7)]),
                        ("<https://example.com/\\``> visible; prose `.", [(1, 34)]),
                        ("<https://x.io/`a> b; c `.", [(1, 20)]),
                        ("See <https://x.io/a`b> and `c; d` e.", []),
                        ("`a <https://x` b; c>", [(1, 17)]),
-                       # "](" is a link only after a "[" of its paragraph that no "]" closed
+                       # "](" é um link somente após um "[" do seu parágrafo que nenhum "]" fechou
                        ("](b \";\")", [(1, 6)]),
                        ("](b;c) d", [(1, 4)]),
                        ("](b \"`;`\")", []),
@@ -2971,25 +2969,25 @@ def selftest():
                        ("> [a\n> ](b \";\")", []),
                        ("- [a\n  ](b \";\")", []),
                        ("[a\n\n](b \";\")", [(3, 6)]),
-                       # an image can be in a link; a link in a link is text
+                       # uma imagem pode estar em um link; um link dentro de um link é texto
                        ("[![x](y)](z \";\")", []),
                        ("![a [b](c) d](e \";\") f", []),
                        ("[a [b](c) d](e \";\") f", [(1, 17)]),
-                       # with no destination, the quoted text is the destination: no title
+                       # sem destino, o texto citado é o destino: sem título
                        ("[]( \"\n;\")", [(2, 1)]),
-                       # an autolink or an inline tag starts first; an escaped "<" starts neither
+                       # um autolink ou uma tag inline começa primeiro; um "<" escapado não inicia nenhum dos dois
                        ("\\<aa:`>;`", []),
                        ("<aa:[a](b> \";\")", [(1, 13)]),
                        ("<span title=\"`\"> text; `", [(1, 22)]),
                        ("<span title=\"\\``\"> text; `", [(1, 24)]),
                        ("<b title='`'>`c; d`", []),
-                       # GitHub shows no attribute of a tag
+                       # O GitHub não mostra atributo algum de uma tag
                        ("x <b a=\"`;`\">", []),
                        ("<a href=\"](x ';')\"> a; b", [(1, 22)]),
                        ("x <b a=\";<b a=\"</b> y", [(1, 9)]),
-                       # GitHub shows a tag that its tagfilter escapes as text
+                       # O GitHub mostra como texto uma tag que seu tagfilter escapa
                        ("x <title a=\"x;y\"> b", [(1, 14)]),
-                       # a comment, a processing instruction, a declaration and CDATA hold their brackets
+                       # um comentário, uma instrução de processamento, uma declaração e CDATA contêm seus colchetes
                        ("[a <!-- ] --> b](c \"d;\")", []),
                        ("[x <!-- [a](b) --> y](c \"d;\")", []),
                        ("[a <? ] ?> b](c \"d;\")", []),
@@ -3004,47 +3002,47 @@ def selftest():
         assert [(f["line"], f["col"]) for f in findings if f["rule"] == "semicolon"] == cols, (text, findings)
     findings, _ = lint("Press [stop](https://x.io); then wait. Use & ; here.")
     assert [f["col"] for f in findings if f["rule"] == "semicolon"] == [27, 46], findings
-    # an indented code block is code, also in a quote and under a list item
+    # um bloco de código indentado é código, também em uma citação e sob um item de lista
     def semicolon_lines(text):
         return [f["line"] for f in lint(text)[0] if f["rule"] == "semicolon"]
     assert semicolon_lines("Intro text.\n\n    x = 1; y = 2\n\tz; w") == []
     assert semicolon_lines("> Intro.\n>\n>     x = 1; y = 2") == []
     assert semicolon_lines("- Item.\n\n      x = 1; y = 2") == []
-    # it cannot interrupt a paragraph, and a list item's own indent is prose
+    # não pode interromper um parágrafo, e o recuo próprio de um item de lista é prosa
     assert semicolon_lines("Intro text\n    goes on; here.") == [2]
     assert semicolon_lines("- Item.\n\n    More; text.") == [3]
     assert semicolon_lines("1. Item.\n\n   - Sub.\n\n     More; text.") == [5]
-    # the list ends at a line with less indent
+    # a lista termina em uma linha com menos recuo
     assert semicolon_lines("- Item.\n\nText.\n\n    x; y") == []
-    # a list item that follows a text line, or a nested item in a tight list, still
-    # sets the content indent, so its indented continuation paragraph is prose
+    # um item de lista que segue uma linha de texto, ou um item aninhado em uma lista apertada, ainda
+    # define o recuo de conteúdo, então seu parágrafo de continuação indentado é prosa
     assert semicolon_lines("Steps to follow:\n- Open the file.\n\n    Then save it; close it.\n") == [4]
     assert semicolon_lines("- Open the file.\n  - Pick a row.\n\n      Then save it; close it.\n") == [4]
     assert semicolon_lines("- Item\ncontinued\n\n    More; text.") == [4]
     assert semicolon_lines("Intro text.\n\n    x = 1; y = 2\n") == []
     assert semicolon_lines("Steps:\n- Open the file.\n\n      x = 1; y = 2\n") == []
-    # in a paragraph, only a bullet or "1." with text starts a list, so its indent
-    # does not apply after "2." or an empty bullet
+    # em um parágrafo, somente um marcador ou "1." com texto inicia uma lista, então seu recuo
+    # não se aplica após "2." ou um marcador vazio
     assert semicolon_lines("Intro\n2. item\n\n    x = 1; y = 2") == []
     assert semicolon_lines("Intro\n*\n\n    x = 1; y = 2") == []
     assert semicolon_lines("Intro\n1. item\n\n    Then save it; close it.") == [4]
-    # after a quote, any number starts a list; a thematic break and a number of ten
-    # digits start none, and a very long number does not stop the run
+    # após uma citação, qualquer número inicia uma lista; uma quebra temática e um número de dez
+    # dígitos não iniciam nenhuma, e um número muito longo não interrompe a sequência
     assert semicolon_lines("> Intro\n2. item\n\n    Then save it; close it.") == [4]
     assert semicolon_lines("Intro text.\n* * *\n    x = 1; y = 2") == []
     assert semicolon_lines("Text\n* * *\n\n    x = 1; y = 2") == []
     assert semicolon_lines("* * *\n  cont; `\n2. it; `") == [2]
     assert semicolon_lines("1234567890. item\n\n    x = 1; y = 2") == []
     assert semicolon_lines("Intro\n" + "1" * 5000 + ". digits; here.") == [2]
-    # a lazy line keeps the nested item open, so its paragraph after a blank line is prose
+    # uma linha preguiçosa mantém o item aninhado aberto, então seu parágrafo após uma linha em branco é prosa
     assert semicolon_lines("- outer\n  - nested\n  outer again\n\n      Save it; close it.") == [5]
-    # a code span may wrap across lines of one paragraph
+    # um trecho de código pode quebrar entre linhas de um mesmo parágrafo
     assert semicolon_lines("Run `a;\nb; c` now; then") == [2]
     assert semicolon_lines("Run ``a`;\nb;`` now.") == []
-    # a run that nothing closes in the paragraph is literal text
+    # uma sequência que nada fecha no parágrafo é texto literal
     assert semicolon_lines("A ` mark; here.\n\nAnd ` there; too.") == [1, 3]
-    # a code span never crosses a block boundary: a new list item, a heading,
-    # a fence, a quote-only line, or a change of quote depth
+    # um trecho de código nunca cruza um limite de bloco: um novo item de lista, um cabeçalho,
+    # uma cerca, uma linha só de citação, ou uma mudança de nível de citação
     assert semicolon_lines("- Press the ` key; it opens.\n- Run `x` now.\n") == [1]
     assert semicolon_lines("Press the ` key; it opens.\n# Run `x` now\n") == [1]
     assert semicolon_lines("Type ` to start; then stop.\n```\ncode\n```\nThe ` mark ends it.\n") == [1]
@@ -3052,79 +3050,79 @@ def selftest():
     assert semicolon_lines("# Title ` x\nText; with ` more\n") == [2]
     assert semicolon_lines("A ` mark; here.\n---\nAnd ` there; too.") == [1, 3]
     assert semicolon_lines("> A ` mark; here.\n> > And ` there; too.") == [1, 2]
-    # a span still wraps inside a list item and a quote, also with a double run
+    # um trecho ainda quebra dentro de um item de lista e de uma citação, também com sequência dupla
     assert semicolon_lines("Run `a;\nb` now.\n") == []
     assert semicolon_lines("- Run `a;\n  b` now.\n") == []
     assert semicolon_lines("> Run `a;\n> b` now.\n") == []
     assert semicolon_lines("Run ``a`;\nb;`` now.\n- Next `x;` y.") == []
-    # a line ends a span only where it ends the paragraph: "#" with no space is text,
-    # a lazy line with fewer ">" continues the quote, "2." cannot start a list in a
-    # paragraph, and inline HTML is text
+    # uma linha encerra um trecho somente onde termina o parágrafo: "#" sem espaço é texto,
+    # uma linha preguiçosa com menos ">" continua a citação, "2." não pode iniciar uma lista em um
+    # parágrafo, e HTML inline é texto
     for text in ("A `foo;\n#bar`; done.", "> Run `code;\ncontinued` text; here.",
                  "Run `code;\n2. continued` text; here.",
                  "Run `code;\n#hashtag continued` text; here.",
                  "Run `code;\n<span>continued` text; here.",
                  "> > Run `code;\n> lazy\n> > continued` text; here."):
         assert semicolon_lines(text) == [text.count("\n") + 1], text
-    # a next item of the open list, a setext underline, and an HTML block end the span
+    # um próximo item da lista aberta, um sublinhado setext e um bloco HTML encerram o trecho
     assert semicolon_lines("1. Run `a;\n2. b` now; x") == [1, 2]
     assert semicolon_lines("Run `a;\n===\nb` now; x") == [1, 3]
     assert semicolon_lines("Run `a;\n<div>\n\nb` now; x") == [1, 4]
     assert semicolon_lines("Run `a;\n<div>\nb` now; x") == [1, 3]
     assert semicolon_lines("# Run `a;\nb` x;") == [1, 2]
-    # a lazy underline, a fence or an item that is indented code, and a tab after ">"
+    # um sublinhado preguiçoso, uma cerca ou um item que é código indentado, e uma tabulação após ">"
     assert semicolon_lines("> Run `a;\n===\nb` x;") == [3]
     assert semicolon_lines("- Run `a;\n===\nb` now; x") == [3]
     assert semicolon_lines("1. Press the ` key; it opens.\n===\nUse `x` here.") == []
     assert semicolon_lines("- item; `\n===\ntext; `") == [1]
-    # a thematic break is no lazy line: it ends the item, so deeper text after it is code
+    # uma quebra temática não é linha preguiçosa: encerra o item, então texto mais profundo após ela é código
     assert semicolon_lines("- Item; here.\n* * *\n    x = 1; y = 2") == [1]
-    # the indented ``` is paragraph text, so the span ends at "b`" and "x;" is prose (as on GitHub)
+    # o ``` indentado é texto de parágrafo, então o trecho termina em "b`" e "x;" é prosa (como no GitHub)
     assert semicolon_lines("Run `a;\n    ```\nb` x;") == [3]
     assert semicolon_lines("Run `a;\n    - b` x;") == [2]
     assert semicolon_lines("> Run `a;\n>\t- b` x;") == [1, 2]
-    # any list item after a quote ends the quote: it is no lazy line
+    # qualquer item de lista após uma citação encerra a citação: não é linha preguiçosa
     assert semicolon_lines("> Press the ` key; it opens.\n2. Run `x` now; then stop.") == [1, 2]
     assert semicolon_lines("> Run `a;\n*\nb` x;") == [1, 3]
     assert semicolon_lines("> Quote text.\n- Press the ` key; it opens.\n> Run `x` now.") == [2]
     assert semicolon_lines("> > t w1; `\n> - q w2; `\n> > t w3; `") == [1, 2, 3]
-    # each paragraph gets its own run index; a span in a quote uses the quote depth
+    # cada parágrafo recebe seu próprio índice de sequência; um trecho em uma citação usa o nível de citação
     assert semicolon_lines("Run `a;\nb` x\n\nRun `c;\nd` y") == []
     assert semicolon_lines("> Run `a\n> b; c` now") == []
-    # one scan of the paragraph finds the last line of each run length
+    # uma varredura do parágrafo encontra a última linha de cada tamanho de sequência
     assert _paragraph_runs(["x ` y", "a `` b ` c", "", "e ` f"], 0, 0, 0) == (2, {1: 1, 2: 1})
     assert _mask_code_spans("a ` b;", 0, lambda run: False) == ("a ` b;", 0)
     assert _mask_code_spans("a ` b;", 0, lambda run: run == 1) == ("a     ", 1)
-    # per-file labels
+    # rótulos por arquivo
     findings, _ = lint("a; b", filename="x.md")
     assert findings[0]["file"] == "x.md"
-    # inline code is masked, not deleted, so columns match the source
+    # o código inline é mascarado, não apagado, para que as colunas correspondam à fonte
     findings, _ = lint("Run `make all` then spin up the node.")
     phrasal = [f for f in findings if f["rule"] == "phrasal-verb"]
     assert len(phrasal) == 1 and phrasal[0]["col"] == 21, phrasal
-    # a sentence ends after closing quotes and brackets
+    # uma frase termina após aspas e colchetes de fechamento
     twenty = " ".join(["word"] * 20)
     findings, _ = lint(f'He asked "{twenty}?" Then {twenty} ended. (It {twenty}.) Next.')
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
-    # abbreviations do not end a sentence
+    # abreviações não encerram uma frase
     findings, _ = lint(f"Use a tool, e.g. the {twenty} linter here now.")
     assert any(f["rule"] == "long-sentence" for f in findings), findings
     findings, _ = lint(f"Compare A vs. B in the {twenty} test.")
     assert any(f["rule"] == "long-sentence" for f in findings), findings
-    # a sentence wrapped across lines is counted once, at its start
+    # uma frase quebrada entre linhas é contada uma vez, em seu início
     findings, _ = lint(f"Intro text here.\nThe {twenty}\nwrapped tail words go here.")
     long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
     assert len(long_sentences) == 1, long_sentences
     assert (long_sentences[0]["line"], long_sentences[0]["col"]) == (2, 1), long_sentences
     findings, _ = lint(f"- Item {twenty}\n  continued in the same item.")
     assert any(f["rule"] == "long-sentence" for f in findings), findings
-    # leading front matter is skipped except its description; line numbers after it stay true
+    # o front matter inicial é ignorado, exceto sua description; os números de linha após ele continuam corretos
     findings, words_total = lint(f"---\nname: x\ndescription: {twenty} {twenty}.\n"
                                  "tags:\n  - a and\n---\nThe job is robust.")
     assert [(f["line"], f["rule"]) for f in findings] == [
         (3, "long-sentence"), (7, "marketing-adjective")], findings
     assert words_total == 44, words_total
-    # the description is one paragraph, in a quoted, plain or block scalar
+    # a description é um parágrafo, em escalar citado, simples ou em bloco
     for text, expected in (
             ("---\nname: x\ndescription: Applies to `thor/` only; the rules are in a file.\n---\n\nText.\n",
              [(3, 37, "semicolon")]),
@@ -3135,13 +3133,13 @@ def selftest():
             ("---\ndescription: ```\n---\n\nProse; here.\n", [(5, 6, "semicolon")]),
             ("---\n# note\nname: x\n---\n", []),
             ("---\nname: x\n# note; here\nsummary: a; b\n---\n", []),
-            # a comment before the first key, and a comment after the value
+            # um comentário antes da primeira chave, e um comentário após o valor
             ("---\n# metadata\nname: robust-tool\ndescription: Read the file.\n---\n", []),
             ("---\ndescription: Read the file. # robust; note\n---\n", []),
             ("---\ndescription: \"Read the file.\" # robust; note\n---\n", []),
             ("---\ndescription: Use it\n  # robust; note\n---\n", []),
             ("---\ndescription: \"Use it\n  across; lines\" # robust\n---\n", [(3, 9, "semicolon")]),
-            # a link title that goes on in the next lines of the description
+            # um título de link que continua nas próximas linhas da description
             ("---\ndescription: See [a](b \"x\n  y`z\") `w; v` q.\n---\n", []),
             ("---\ndescription: See [a](b \"x\n  y\n  z`w\") `p; q` r.\n---\n", []),
             ("---\ndescription: See [a](b \"x\n  y\") c; d.\n---\n", [(3, 8, "semicolon")]),
@@ -3149,47 +3147,47 @@ def selftest():
             ("---\ndescription: ]( ;)\n---\n", [(2, 17, "semicolon")]),
             ("---\ndescription: See [a\n  ](b \";\") c; d.\n---\n", [(3, 13, "semicolon")]),
             ("---\ndescription: \\```;``\n---\n", []),
-            # a "#" in quotes, in a block scalar, or inside a word is text
+            # um "#" entre aspas, em um escalar em bloco ou dentro de uma palavra é texto
             ("---\ndescription: \"Read # the; file.\"\n---\n", [(2, 25, "semicolon")]),
             ("---\ndescription: 'It''s robust' # c\n---\n", [(2, 21, "marketing-adjective")]),
             ("---\ndescription: >\n  a # robust; b\n---\n", [(3, 7, "marketing-adjective"), (3, 13, "semicolon")]),
             ("---\ndescription: a#b; c\n---\n", [(2, 17, "semicolon")]),
-            # the key "description" in quotes is the same key
+            # a chave "description" entre aspas é a mesma chave
             ("---\n\"description\": robust;\n---\n", [(2, 16, "marketing-adjective"), (2, 22, "semicolon")]),
             ("---\n'description' : a; b\n---\n", [(2, 18, "semicolon")]),
             ("---\n\"description\": |\n  a; b\n---\n", [(3, 4, "semicolon")]),
             ("---\n\"descriptions\": a; b\n---\n", []),
-            # a later line that starts with the key can be in a quoted value of another key
+            # uma linha posterior que começa com a chave pode estar em um valor entre aspas de outra chave
             ("---\ndescription: robust;\nexample: \"foo\ndescription: plain\"\n---\n",
              [(2, 14, "marketing-adjective"), (2, 20, "semicolon")]),
-            # a comment after a block scalar has less indent than its text
+            # um comentário após um escalar em bloco tem menos recuo que seu texto
             ("---\ndescription: |\n    Use it.\n  # robust; note\n---\n", []),
-            # quoted keys, keys with spaces and keys with other characters are YAML
+            # chaves entre aspas, chaves com espaços e chaves com outros caracteres são YAML
             ("---\n\"robust-kit\": patch\n---\n", []),
             ("---\nallowed-tools: Bash; Read\n---\n", []),
             ("---\n$schema: robust; y\n---\n", []),
             ("---\nrésumé: a; b\n---\n", [])):
         findings, _ = lint(text)
         assert [(f["line"], f["col"], f["rule"]) for f in findings] == expected, (text, findings)
-    # a block that is not YAML is Markdown: thematic breaks around prose
+    # um bloco que não é YAML é Markdown: quebras temáticas em torno de prosa
     findings, _ = lint("---\n# Instructions\n\nStart; stop.\n\n- First.\n\n---\n")
     assert [(f["line"], f["rule"]) for f in findings] == [(4, "semicolon")], findings
     findings, _ = lint("---\nStart; stop.\n---\n")
     assert [(f["line"], f["rule"]) for f in findings] == [(2, "semicolon")], findings
-    # a plain key with a space reads as prose, as in "Step 1: run it"
+    # uma chave simples com espaço é lida como prosa, como em "Step 1: run it"
     findings, _ = lint("---\nStep 1: run it; then: stop.\n---\n")
     assert [(f["line"], f["rule"]) for f in findings] == [(2, "semicolon")], findings
-    # a block of comments only is Markdown: a heading between thematic breaks
+    # um bloco só de comentários é Markdown: um cabeçalho entre quebras temáticas
     findings, _ = lint("---\n# Note\n---\n\nText; here.\n")
     assert [(f["line"], f["rule"]) for f in findings] == [(5, "semicolon")], findings
-    # a later --- pair is a thematic break, not front matter
+    # um par --- posterior é uma quebra temática, não front matter
     findings, _ = lint(f"Intro.\n\n---\n{twenty} {twenty}.\n---")
     assert any(f["rule"] == "long-sentence" for f in findings), findings
-    # blank lines, headings, rules, list items, and quotes end a prose block
+    # linhas em branco, cabeçalhos, regras, itens de lista e citações encerram um bloco de prosa
     for sep in ("\n\n", "\n# Heading\n", "\n---\n", "\n- ", "\n> "):
         findings, _ = lint(f"First {twenty} line{sep}Second {twenty} line.")
         assert not any(f["rule"] == "long-sentence" for f in findings), (sep, findings)
-    # a GitHub alert marker on the first line of a quote is not a word of the body
+    # um marcador de alerta do GitHub na primeira linha de uma citação não é palavra do corpo
     body = " ".join(["word"] * 25) + "."
     for alert in ("> [!NOTE]", "> [!tip]", ">[!Warning]", ">  [!CAUTION]  "):
         findings, _ = lint(f"{alert}\n> {body}")
@@ -3197,7 +3195,7 @@ def selftest():
     for text in (f"Text.\n\n> [!NOTE]\n> {body}", f"> Text.\n~~~\ncode\n~~~\n> [!NOTE]\n> {body}"):
         findings, _ = lint(text)
         assert not any(f["rule"] == "long-sentence" for f in findings), (text, findings)
-    # Inside HTML containers the marker is text: marker plus body is 26 words.
+    # Dentro de contêineres HTML o marcador é texto: marcador mais corpo somam 26 palavras.
     for opening, closing in (("<details>", "</details>"),
                              ('<DIV class="note">', "</DIV>"),
                              ("<section><details>", "</details></section>")):
@@ -3208,24 +3206,24 @@ def selftest():
         assert not any(f["rule"] == "long-sentence" for f in findings), (opening, findings)
     findings, _ = lint(f"> [!NOTE]\n> {body}")
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
-    # An inner close or a fenced closing tag must not close the outer container.
+    # Um fechamento interno ou uma tag de fechamento cercada não deve fechar o contêiner externo.
     for content in ("<details>\n<div>\n</div>",
                     "<details>\n\n~~~\n</details>\n~~~"):
         findings, _ = lint(f"{content}\n\n> [!NOTE]\n> {body}\n\n</details>")
         long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
         assert [f["match"] for f in long_sentences] == ["26 words"], (content, findings)
-    # Directly after <details>, ~~~ is HTML text, not a fence. So the </details> line after
-    # it closes the container, and the alert after it is outside, as GitHub shows it.
+    # Logo após <details>, ~~~ é texto HTML, não cerca. Então a linha </details> após
+    # ela fecha o contêiner, e o alerta após ela fica fora, como o GitHub mostra.
     findings, _ = lint(f"<details>\n~~~\n</details>\n~~~\n\n> [!NOTE]\n> {body}\n\n</details>")
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
-    # Fenced, commented, inline, void, and self-closing tags do not open containers.
+    # Tags cercadas, comentadas, inline, vazias e autofechadas não abrem contêineres.
     for content in ("```html\n<details>\n```", "<!-- <details> -->",
                     "<span>Text.</span>", "<hr>", "<div />",
                     "<details></details>", "</details>"):
         findings, _ = lint(f"{content}\n\n> [!NOTE]\n> {body}")
         assert not any(f["rule"] == "long-sentence" for f in findings), (content, findings)
-    # GitHub shows these markers as text, so they stay words. GitHub shows the
-    # last two as alerts, but no blank line or fence proves that a quote starts.
+    # O GitHub mostra esses marcadores como texto, então continuam sendo palavras. O GitHub mostra as
+    # duas últimas como alertas, mas nenhuma linha em branco ou cerca prova que uma citação começa.
     for text in (f"> [!FOO]\n> {body}", f"> [!NOTE] {body}", f"> Intro.\n> [!NOTE]\n> {body}",
                  f"> > [!NOTE]\n> > {body}", f"> Intro.\ncontinuation.\n> [!NOTE]\n> {body}",
                  f"- Item.\n\n  > [!NOTE]\n  > {body}",
@@ -3233,20 +3231,20 @@ def selftest():
         findings, _ = lint(text)
         long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
         assert [f["match"] for f in long_sentences] == ["26 words"], (text, long_sentences)
-    # a bold or italic lead sentence ends at its closing emphasis marker
+    # uma frase inicial em negrito ou itálico termina em seu marcador de ênfase de fechamento
     findings, _ = lint(f"**Lead.** The {twenty} more words here now.")
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
     findings, _ = lint(f"_Note._ The {twenty} more words here now.")
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
     findings, _ = lint(f"See **e.g.** the {twenty} linter here now.")
     assert any(f["rule"] == "long-sentence" for f in findings), findings
-    # the closing marker ends the sentence also when the run opens before a code
-    # span, in an earlier sentence, or after punctuation, when runs nest, when the
-    # rule of 3 skips a run in between, and after an escaped marker; an entity or a
-    # comment after it is no run, and a "*" or "_" in a link, an autolink or a tag
-    # opens nothing; GitHub starts no www or http link after an open "[", after a
-    # quote, or with "_" (also an escaped "_") in the last parts of the domain; a
-    # "~~" in code and a "~~~" close no strikethrough
+    # o marcador de fechamento encerra a frase também quando a sequência abre antes de um código
+    # trecho, em uma frase anterior, ou após pontuação, quando sequências se aninham, quando a
+    # regra do 3 pula uma sequência no meio, e após um marcador escapado; uma entidade ou
+    # um comentário após ela não é sequência, e um "*" ou "_" em um link, um autolink ou uma tag
+    # não abre nada; o GitHub não inicia link www ou http após um "[" aberto, após uma
+    # citação, ou com "_" (também um "_" escapado) nas últimas partes do domínio; um
+    # "~~" em código e um "~~~" de fechamento não geram tachado
     for lead in ("**`make test` passes.**", "**Step 2. Run the tests.**", "**Smith, J. R. (2021).**",
                  "~~**Old rule.**", "«**Rule.**", "Note:**Rule.**", "***Lead.***", "**Bold *lead.***",
                  "*Lead.*", "__Lead.__", "_A `code` lead._", "**2*3 a*b.**", "\\***Lead.**",
@@ -3261,13 +3259,13 @@ def selftest():
                  "~~*Old `~~` rule.*", "See ~~~*old~~~ now.*"):
         findings, _ = lint(f"{lead} The {twenty} more words here now.")
         assert not any(f["rule"] == "long-sentence" for f in findings), (lead, findings)
-    # GitHub reads the emphasis of a paragraph as a whole: a lazy line after a
-    # quote line and a list marker that starts no item are in the paragraph,
-    # and a tag or a comment can go on in the next line; after a list item that
-    # holds an HTML block, a heading or a block quote, and after an indented line
-    # that the main loop reads as the end of the list (a line of an outer item,
-    # or a block quote with an indent), GitHub can read the lines in other
-    # paragraphs than the main loop does, so there each run counts as used
+    # O GitHub lê a ênfase de um parágrafo como um todo: uma linha preguiçosa após uma
+    # linha de citação e um marcador de lista que não inicia item estão no parágrafo,
+    # e uma tag ou um comentário pode continuar na próxima linha; após um item de lista que
+    # contém um bloco HTML, um cabeçalho ou uma citação, e após uma linha indentada
+    # que o laço principal lê como fim da lista (uma linha de um item externo,
+    # ou uma citação com recuo), o GitHub pode ler as linhas de outra forma
+    # que o laço principal, então ali cada sequência conta como usada
     for lead in ("> *Read the\nguide here now.*", "*Read the\n2. guide here now.*",
                  "_Read <span\ntitle=\"a_\">the guide</span> now._", "_Read <span class=\"x\" title=\n\"a_\">the guide</span> now._",
                  "_Read the guide <!-- a\nb_ --> now._", "- <!-- note -->\n**Read the\n2. guide now.**",
@@ -3279,25 +3277,25 @@ def selftest():
                  "- a\n  - b\n\n  c\n\n  > *see\n> b*Read the guide now.*"):
         findings, _ = lint(f"{lead} The {twenty} more words here now.")
         assert not any(f["rule"] == "long-sentence" for f in findings), (lead, findings)
-    # the description in the front matter is one paragraph, also for a tag or a
-    # comment that goes on in the next line
+    # a description no front matter é um parágrafo, também para uma tag ou um
+    # comentário que continua na próxima linha
     for lead in ("_Read <span\n  title=\"a_\">the guide</span> now._", "_Read the guide <!-- a\n  b_ --> now._"):
         findings, _ = lint(f"---\ndescription: |\n  {lead} The {twenty} more words here now.\n---\n")
         assert not any(f["rule"] == "long-sentence" for f in findings), (lead, findings)
-    # a run after the stop that opens emphasis ends the sentence too, and one that
-    # closes it with a marker left over
+    # uma sequência após a parada que abre ênfase também encerra a frase, e uma que
+    # a fecha com um marcador sobrando
     for text in (f"It ran.*) The {twenty} more words* here now.",
                  f"*The {twenty} words end?** Then go on."):
         findings, _ = lint(text)
         assert not any(f["rule"] == "long-sentence" for f in findings), (text, findings)
-    # a "*" or "_" that emphasis does not use is no sentence end: a glob, a closed
-    # run, a word, a link, a run after a link or a strikethrough that closed its
-    # opener (a link leaves out a ")" with no "(", a character reference and the
-    # "_" before them; an escaped "[" does not stop a link; GitHub reads no
-    # domain after its first character that is not ASCII), a run
-    # that GitHub reads as no run (a "→" is no punctuation there, and a "~" next
-    # to a run is skipped), and a run after a closer that GitHub stops at an
-    # earlier failed closer
+    # um "*" ou "_" que a ênfase não usa não encerra frase: um glob, uma sequência fechada
+    # sequência, uma palavra, um link, uma sequência após um link ou um tachado que fechou seu
+    # abridor (um link deixa de fora um ")" sem "(", uma referência de caractere e o
+    # "_" antes delas; um "[" escapado não interrompe um link; o GitHub não lê
+    # domínio após seu primeiro caractere que não é ASCII), uma sequência
+    # que o GitHub lê como não sequência (um "→" não é pontuação ali, e um "~" ao lado
+    # de uma sequência é ignorado), e uma sequência após um fechador em que o GitHub para em um
+    # fechador anterior que falhou
     for text in (f"The {twenty} words match file.* against the list.",
                  f"**Note:** the {twenty} words match file.* here.",
                  f"*Note* the {twenty} words match file.* here.",
@@ -3328,13 +3326,13 @@ def selftest():
         findings, _ = lint(text)
         long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
         assert len(long_sentences) == 1, (text, long_sentences)
-    # a paragraph ends at a blank line, also in a quote and after a list item
-    # that holds an HTML block, and a table cell is a paragraph, also the last
-    # one before a line that GitHub reads as a row; a tag at the end of the
-    # paragraph, an escaped "<", a "<" in a code span, in an attribute value
-    # or in the shown text of a processing instruction go on in no line, and a
-    # tag in indented text is no HTML block; a list in a block quote, and a line
-    # without indent after a blank line, are read as usual
+    # um parágrafo termina em uma linha em branco, também em uma citação e após um item de lista
+    # que contém um bloco HTML, e uma célula de tabela é um parágrafo, também a última
+    # antes de uma linha que o GitHub lê como linha de tabela; uma tag no fim do
+    # parágrafo, um "<" escapado, um "<" em um trecho de código, em um valor de atributo
+    # ou no texto exibido de uma instrução de processamento não continuam em nenhuma linha, e uma
+    # tag em texto indentado não é bloco HTML; uma lista em um bloco de citação, e uma linha
+    # sem recuo após uma linha em branco, são lidos normalmente
     for text in (f"*See the\n\nlist now.* then the {twenty} words go on.",
                  f"> - See the {twenty} file.* then words go on.",
                  f"- a\n\n  > b\n\nSee the {twenty} file.* then words go on.",
@@ -3352,23 +3350,23 @@ def selftest():
         findings, _ = lint(text)
         long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
         assert len(long_sentences) == 1, (text, long_sentences)
-    # many open runs and many closers that find no opener stay linear
+    # muitas sequências abertas e muitos fechadores que não encontram abridor continuam lineares
     findings, _ = lint("*a " * 30000 + "c_ " * 30000 + "end.*")
     assert [f["match"] for f in findings if f["rule"] == "long-sentence"] == ["60001 words"], findings
-    # a dotted abbreviation ends a sentence before a capitalized word
+    # uma abreviação com pontos encerra uma frase antes de uma palavra com maiúscula
     findings, _ = lint(f"The team shipped it in the U.S. Then {twenty} today.")
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
-    # nested list items, quoted list items, and HTML lines end a prose block
+    # itens de lista aninhados, itens de lista citados e linhas HTML encerram um bloco de prosa
     for text in (f"- First item\n    - First {twenty} line\n      - Second {twenty} line",
                  f"> - First {twenty} line\n> - Second {twenty} line",
                  f"<!-- First {twenty} line -->\nSecond {twenty} line.",
                  f"> First {twenty} line.\n>\n> Second {twenty} line."):
         findings, _ = lint(text)
         assert not any(f["rule"] == "long-sentence" for f in findings), (text, findings)
-    # a blockquote prefix is not a word in a wrapped quoted sentence
+    # um prefixo de bloco de citação não é palavra em uma frase citada quebrada
     findings, _ = lint("> " + "\n> ".join(["word word word word word"] * 5) + ".")
     assert not any(f["rule"] == "long-sentence" for f in findings), findings
-    # a lazy continuation line, with no ">" , stays in the quoted sentence
+    # uma linha de continuação preguiçosa, sem ">", permanece na frase citada
     lazy_quote = ("The agent reads each line of the log file from the local disk "
                   "into a buffer and writes the words to the output in one order.")
     for text in ("> " + lazy_quote.replace(" disk ", " disk\n"),
@@ -3376,7 +3374,7 @@ def selftest():
         findings, _ = lint(text)
         long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
         assert [f["match"] for f in long_sentences] == ["26 words"], (text, findings)
-    # a list marker is not a word either, in every marker style
+    # um marcador de lista também não é palavra, em qualquer estilo de marcador
     twenty_five = " ".join(f"term{number}" for number in range(1, 26)) + "."
     for marker in ("-", "*", "+", "1.", "1)", "  -", "> -"):
         findings, _ = lint(f"{marker} {twenty_five}")
@@ -3384,11 +3382,11 @@ def selftest():
     findings, _ = lint(f"- term0 {twenty_five}")
     long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
     assert [(f["match"], f["col"]) for f in long_sentences] == [("26 words", 3)], long_sentences
-    # a code span at the line start does not turn the next token into a list marker
+    # um trecho de código no início da linha não transforma o próximo token em marcador de lista
     findings, _ = lint(f"`label` 1) {twenty_five}")
     long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
     assert [f["match"] for f in long_sentences] == ["26 words"], long_sentences
-    # bare punctuation is not a word: code-span separators and spaced dashes
+    # pontuação solta não é palavra: separadores de trecho de código e travessões com espaço
     for separator in (", ", " ", " / "):
         names = separator.join(f"`a{number}`" for number in range(30))
         findings, _ = lint(f"The adapters are {names}.")
@@ -3398,15 +3396,15 @@ def selftest():
     findings, _ = lint(f"Use `make` — {twenty_five}")
     long_sentences = [f for f in findings if f["rule"] == "long-sentence"]
     assert [f["match"] for f in long_sentences] == ["26 words"], long_sentences
-    # a long block stays linear: one short sentence per line, no blank lines
+    # um bloco longo continua linear: uma frase curta por linha, sem linhas em branco
     findings, _ = lint("The agent read the log.\n" * 20000)
     assert not any(f["rule"] == "long-sentence" for f in findings)
-    # a long line with many code spans, and many links that go on in the next line, stay linear
+    # uma linha longa com muitos trechos de código, e muitos links que continuam na próxima linha, continuam lineares
     findings, _ = lint("`x` " * 60000 + "c; d.")
     assert [(f["rule"], f["col"]) for f in findings] == [("semicolon", 240002)], findings
     findings, _ = lint("[a](x;y\n)\n" * 5000)
     assert not any(f["rule"] == "semicolon" for f in findings), findings
-    # flags may appear between file paths
+    # sinalizadores podem aparecer entre caminhos de arquivo
     with tempfile.TemporaryDirectory() as tmp:
         paths = [os.path.join(tmp, name) for name in ("a.md", "b.md")]
         for path in paths:
@@ -3416,7 +3414,7 @@ def selftest():
         with contextlib.redirect_stdout(out):
             assert main([paths[0], "--json", paths[1]]) == 0
         assert json.loads(out.getvalue())["words"] == 6, out.getvalue()
-        # repeated --disable flags add up instead of replacing each other
+        # sinalizadores --disable repetidos se somam em vez de se substituírem
         with open(paths[0], "w", encoding="utf-8") as fh:
             fh.write("a; b. " + " ".join(["word"] * 30) + ".\n")
         out = io.StringIO()
@@ -3424,7 +3422,7 @@ def selftest():
             assert main([paths[0], "--json", "--disable", "semicolon",
                          "--disable", "long-sentence"]) == 0
         assert json.loads(out.getvalue())["count"] == 0, out.getvalue()
-        # a file that is not valid UTF-8 is unreadable: exit 2, no traceback
+        # um arquivo que não é UTF-8 válido é ilegível: sai com código 2, sem traceback
         bad_path = os.path.join(tmp, "bad.md")
         with open(bad_path, "wb") as fh:
             fh.write(b"Text \xff here.\n")
@@ -3438,7 +3436,7 @@ def selftest():
             raise AssertionError("invalid utf-8")
         message = err.getvalue()
         assert "bad.md" in message and "Traceback" not in message, message
-    # command-line parsing rejects typos and bad values
+    # a análise da linha de comando rejeita erros de digitação e valores inválidos
     for bad in (["--basline", "3"], ["--baseline"], ["--baseline", "x"],
                 ["--baseline", "-1"], ["--disable", "passive"], ["--base", "3"]):
         try:
@@ -3449,17 +3447,17 @@ def selftest():
         else:
             raise AssertionError(bad)
     assert _rule_list("passive-voice,present-perfect") == {"passive-voice", "present-perfect"}
-    # an HTML block in a block quote holds text, and it ends with its quote
+    # um bloco HTML em um bloco de citação contém texto, e termina com sua citação
     findings, _ = lint("> <div>\n> ```\n> This is prose; keep it.\n> ```\n> </div>")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 3)], findings
     findings, _ = lint("> <div>\n\n```\nx; y\n```\n\nProse; here.")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 7)], findings
-    # a ">" line in an open HTML block is its text, not a quote end
+    # uma linha com ">" em um bloco HTML aberto é seu texto, não o fim de uma citação
     findings, _ = lint("<div>\n> Note.\n>\n> ```\n> a; b\n> ```\n</div>")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 5)], findings
     findings, _ = lint("<div>\n>\n```\nText; here.\n```")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 4)], findings
-    # a quote after a paragraph starts a block quote, so a type 7 tag in it starts a block
+    # uma citação após um parágrafo inicia um bloco de citação, então uma tag do tipo 7 nela inicia um bloco
     findings, _ = lint("Paragraph.\n> <widget>\n> ```\n> Text; here.\n> ```")
     assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 4)], findings
     print("selftest OK")
@@ -3474,8 +3472,8 @@ def _rule_list(value):
     unknown = rules - RULE_IDS
     if unknown:
         raise argparse.ArgumentTypeError(
-            f"unknown rule(s): {', '.join(sorted(unknown))}. "
-            f"Known rules: {', '.join(sorted(RULE_IDS))}")
+            f"regra(s) desconhecida(s): {', '.join(sorted(unknown))}. "
+            f"Regras conhecidas: {', '.join(sorted(RULE_IDS))}")
     return rules
 
 
@@ -3485,24 +3483,24 @@ def _non_negative_int(value):
     except ValueError:
         n = -1
     if n < 0:
-        raise argparse.ArgumentTypeError(f"expected a non-negative integer, got {value!r}")
+        raise argparse.ArgumentTypeError(f"esperado um inteiro não negativo, recebido {value!r}")
     return n
 
 
 def main(argv):
     parser = argparse.ArgumentParser(
         prog="ste-lint.py", allow_abbrev=False,
-        description="Deterministic linter for the structural STE rules. "
-                    "Reads stdin when no FILE is given.")
+        description="Linter determinístico para as regras estruturais do STE. "
+                    "Lê a entrada padrão quando nenhum FILE é informado.")
     parser.add_argument("paths", nargs="*", metavar="FILE")
-    parser.add_argument("--json", action="store_true", help="print findings as JSON")
+    parser.add_argument("--json", action="store_true", help="exibe os achados em JSON")
     parser.add_argument("--baseline", type=_non_negative_int, default=0, metavar="N",
-                        help="pass unless hard violations exceed N (default 0)")
+                        help="passa, a menos que as violações rígidas excedam N (padrão 0)")
     parser.add_argument("--disable", type=_rule_list, action="append", default=[],
                         metavar="RULES",
-                        help="comma-separated rule IDs to silence; may be repeated")
-    parser.add_argument("--selftest", action="store_true", help="run the built-in tests")
-    # intermixed parsing keeps flags valid between file paths
+                        help="IDs de regras separados por vírgula para silenciar; pode ser repetido")
+    parser.add_argument("--selftest", action="store_true", help="executa os testes internos")
+    # a análise intercalada mantém os sinalizadores válidos entre caminhos de arquivo
     args = parser.parse_intermixed_args(argv)
     if args.selftest:
         selftest()
@@ -3517,10 +3515,10 @@ def main(argv):
                 with open(p, encoding="utf-8") as fh:
                     text = fh.read()
             except OSError as e:
-                parser.error(f"cannot read {p}: {e.strerror}")
+                parser.error(f"não foi possível ler {p}: {e.strerror}")
             except UnicodeDecodeError as e:
-                # A file that is not valid UTF-8 is unreadable.
-                parser.error(f"cannot read {p}: {e}")
+                # Um arquivo que não é UTF-8 válido é ilegível.
+                parser.error(f"não foi possível ler {p}: {e}")
             f, w = lint(text, filename=p)
             findings.extend(f)
             words_total += w
